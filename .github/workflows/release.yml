@@ -46,6 +46,8 @@ jobs:
             "exists=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
             Write-Host "Release $tag does not exist yet — building installer."
           }
+          $global:LASTEXITCODE = 0
+          exit 0
 
       - name: Install Rust stable
         if: steps.check.outputs.exists == 'false'
