@@ -1232,7 +1232,7 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            log_startup("CEF context initialized — creating Swarm v0.3.5 multi-tab host");
+            log_startup("CEF context initialized — creating Swarm v0.3.6 multi-tab host");
             let (show_bm, restore_sess, port, token) = self
                 .rt
                 .app_state
@@ -1389,7 +1389,7 @@ fn main() {
     let mut app = SwarmApp::new(user_settings.clone(), initial_url.clone(), rt.clone());
 
     if std::env::args().len() <= 1 {
-        log_startup("v0.3.5 main() entered — api_hash called, running execute_process");
+        log_startup("v0.3.6 main() entered — api_hash called, running execute_process");
     }
     let ret = execute_process(Some(main_args), Some(&mut app), std::ptr::null_mut());
     if ret >= 0 {
@@ -1409,16 +1409,6 @@ fn main() {
         }
     }
 
-    let api_port = local_api::start_local_api(app_state.clone());
-    let home_url = {
-        let token = app_state
-            .lock()
-            .map(|s| s.token.clone())
-            .unwrap_or_default();
-        let inst_json = serde_json::json!({ "port": api_port, "token": token }).to_string();
-        let _ = std::fs::write(data_dir().join("running_instance.json"), inst_json);
-        swarm_home::write_home_page(&user_settings, api_port, &token)
-    };
     let cli_url = std::env::args().skip(1).find_map(|arg| {
         let raw = arg.trim();
         let a = raw
@@ -1442,7 +1432,7 @@ fn main() {
         None
     });
 
-    // Single-instance check: if Swarm is already running, forward the link as a new tab and exit!
+    // Single-instance check BEFORE starting our own local API!
     let inst_file = data_dir().join("running_instance.json");
     if let Ok(raw_inst) = std::fs::read_to_string(&inst_file) {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw_inst) {
@@ -1466,6 +1456,17 @@ fn main() {
         }
     }
 
+    let api_port = local_api::start_local_api(app_state.clone());
+    let home_url = {
+        let token = app_state
+            .lock()
+            .map(|s| s.token.clone())
+            .unwrap_or_default();
+        let inst_json = serde_json::json!({ "port": api_port, "token": token }).to_string();
+        let _ = std::fs::write(data_dir().join("running_instance.json"), inst_json);
+        swarm_home::write_home_page(&user_settings, api_port, &token)
+    };
+
     let resolved_start = if let Some(u) = cli_url {
         u
     } else if user_settings.home_url.starts_with("http://")
@@ -1487,7 +1488,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.3.5 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.3.6 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),
