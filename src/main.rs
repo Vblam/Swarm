@@ -21,9 +21,8 @@ mod updater;
 
 use adblock_engine::AdblockEngine;
 use cef::args::Args;
-use cef::rc::{Rc, RcImpl};
+use cef::rc::Rc;
 use cef::sys::cef_resource_type_t;
-use cef::window_info::WindowInfo as _;
 use cef::{
     browser_host_create_browser, execute_process, initialize, quit_message_loop, run_message_loop,
     shutdown, wrap_app, wrap_browser_process_handler, wrap_client, wrap_life_span_handler,
@@ -33,6 +32,8 @@ use cef::{
     ImplLifeSpanHandler, ImplRequest, ImplRequestHandler, ImplResourceRequestHandler,
     LifeSpanHandler, PopupFeatures, Request, RequestHandler, ResourceRequestHandler, ReturnValue,
     RuntimeStyle, Settings as CefSettings, WindowInfo, WindowOpenDisposition,
+    WrapApp, WrapBrowserProcessHandler, WrapClient, WrapLifeSpanHandler, WrapRequestHandler,
+    WrapResourceRequestHandler,
 };
 use settings::{data_dir, load_settings, BrowserSettings};
 use std::sync::{Arc, Mutex};
@@ -126,7 +127,7 @@ wrap_request_handler! {
     }
 
     impl RequestHandler {
-        fn get_resource_request_handler(
+        fn resource_request_handler(
             &self,
             _browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
@@ -193,11 +194,11 @@ wrap_client! {
     }
 
     impl Client {
-        fn get_request_handler(&self) -> Option<RequestHandler> {
+        fn request_handler(&self) -> Option<RequestHandler> {
             Some(SwarmRequestHandler::new(self.blocker.clone()))
         }
 
-        fn get_life_span_handler(&self) -> Option<LifeSpanHandler> {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
             Some(SwarmLifeSpanHandler::new(self.blocker.clone()))
         }
     }
@@ -250,7 +251,7 @@ wrap_app! {
             }
         }
 
-        fn get_browser_process_handler(&self) -> Option<BrowserProcessHandler> {
+        fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
             Some(SwarmBrowserProcessHandler::new(
                 self.start_url.clone(),
                 self.blocker.clone(),

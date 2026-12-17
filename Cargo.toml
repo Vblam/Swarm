@@ -13,6 +13,7 @@ ureq = "2.12"
 url = "2"
 dirs = "5"
 uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }
 
 [build-dependencies]
 winresource = "0.1"
