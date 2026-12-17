@@ -32,6 +32,7 @@ use cef::{
     ImplLoadHandler, ImplRequest, ImplRequestHandler, ImplResourceRequestHandler, ImplTask,
     LifeSpanHandler, LoadHandler, PopupFeatures, Rect, Request, RequestHandler,
     ResourceRequestHandler, ReturnValue, RuntimeStyle, Settings as CefSettings, Task, ThreadId,
+    TransitionType,
     WindowInfo, WindowOpenDisposition, WrapApp, WrapBrowserProcessHandler, WrapClient,
     WrapDisplayHandler, WrapLifeSpanHandler, WrapLoadHandler, WrapRequestHandler,
     WrapResourceRequestHandler, WrapTask,
@@ -403,6 +404,45 @@ wrap_load_handler! {
     }
 
     impl LoadHandler {
+        fn on_load_start(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _transition_type: TransitionType,
+        ) {
+            if self.is_chrome {
+                return;
+            }
+            let Some(frame) = frame else { return };
+            if frame.is_main() == 0 {
+                return;
+            }
+            let url = CefString::from(&frame.url()).to_string();
+            if !url.contains("youtube.com") {
+                return;
+            }
+            let enabled = self
+                .rt
+                .app_state
+                .lock()
+                .map(|st| st.settings.enable_adblock)
+                .unwrap_or(true);
+            if !enabled {
+                return;
+            }
+            let is_wl = self
+                .rt
+                .adblock
+                .lock()
+                .map(|ab| ab.is_whitelisted(&url))
+                .unwrap_or(false);
+            if !is_wl {
+                let yt_cs = CefString::from(privacy::YOUTUBE_ADBLOCK_SCRIPT);
+                let yt_url = CefString::from("swarm://yt_adblock_early.js");
+                frame.execute_java_script(Some(&yt_cs), Some(&yt_url), 0);
+            }
+        }
+
         fn on_load_end(
             &self,
             _browser: Option<&mut Browser>,
@@ -657,7 +697,7 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            log_startup("CEF context initialized — creating Swarm v0.2.10 multi-tab Win32 host");
+            log_startup("CEF context initialized — creating Swarm v0.2.11 multi-tab Win32 host");
             let parent_hwnd = win_host::create_main_window();
             if let Ok(mut reg) = self.rt.registry.lock() {
                 reg.parent_hwnd = parent_hwnd;
@@ -771,7 +811,7 @@ fn main() {
     let mut app = SwarmApp::new(user_settings.clone(), initial_url.clone(), rt.clone());
 
     if std::env::args().len() <= 1 {
-        log_startup("v0.2.10 main() entered — api_hash called, running execute_process");
+        log_startup("v0.2.11 main() entered — api_hash called, running execute_process");
     }
     let ret = execute_process(Some(main_args), Some(&mut app), std::ptr::null_mut());
     if ret >= 0 {
@@ -816,7 +856,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.2.10 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.2.11 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),
