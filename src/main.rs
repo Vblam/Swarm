@@ -43,6 +43,17 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+
+#[inline]
+fn cef_hwnd_to_isize(h: cef::sys::cef_window_handle_t) -> isize {
+    unsafe { std::mem::transmute(h) }
+}
+
+#[inline]
+fn isize_to_cef_hwnd(h: isize) -> cef::sys::cef_window_handle_t {
+    unsafe { std::mem::transmute(h) }
+}
+
 fn log_startup(msg: &str) {
     let path = data_dir().join("cef_startup.log");
     if let Ok(mut f) = std::fs::OpenOptions::new()
@@ -142,7 +153,7 @@ fn spawn_tab_on_ui(rt: &SharedRuntime, url_opt: Option<String>) {
         runtime_style: RuntimeStyle::ALLOY,
         ..Default::default()
     }
-    .set_as_child(parent_hwnd as _, &bounds);
+    .set_as_child(isize_to_cef_hwnd(parent_hwnd), &bounds);
 
     let mut client = Some(SwarmClient::new(rt.clone(), tab_id, false));
     let url_cs = CefString::from(target_url.as_str());
@@ -460,7 +471,7 @@ wrap_life_span_handler! {
             let Some(b) = browser else { return };
             let hwnd = b
                 .host()
-                .map(|h| h.window_handle() as isize)
+                .map(|h| cef_hwnd_to_isize(h.window_handle()))
                 .unwrap_or(0);
 
             if self.is_chrome {
@@ -601,7 +612,7 @@ wrap_browser_process_handler! {
                 runtime_style: RuntimeStyle::ALLOY,
                 ..Default::default()
             }
-            .set_as_child(parent_hwnd as _, &chrome_bounds);
+            .set_as_child(isize_to_cef_hwnd(parent_hwnd), &chrome_bounds);
             let mut chrome_client = Some(SwarmClient::new(self.rt.clone(), 0, true));
             let chrome_cs = CefString::from(chrome_url.as_str());
             let b_settings = CefBrowserSettings::default();
