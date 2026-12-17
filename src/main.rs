@@ -3,6 +3,7 @@
 mod adblock_engine;
 mod bookmarks;
 mod cef_flags;
+mod chrome_ui;
 #[allow(dead_code)]
 mod downloads;
 mod extensions;
@@ -14,26 +15,30 @@ mod privacy;
 mod session;
 mod settings;
 mod swarm_home;
-mod topbar_js;
 mod updater;
+mod win_host;
 
 use adblock_engine::AdblockEngine;
 use cef::args::Args;
 use cef::rc::Rc;
 use cef::{
-    browser_host_create_browser, execute_process, initialize, quit_message_loop, run_message_loop,
-    shutdown, wrap_app, wrap_browser_process_handler, wrap_client, wrap_life_span_handler,
-    wrap_load_handler, wrap_request_handler, wrap_resource_request_handler, App, Browser,
-    BrowserProcessHandler, BrowserSettings as CefBrowserSettings, Callback, CefString, Client,
-    CommandLine, DictionaryValue, Frame, ImplApp, ImplBrowserProcessHandler, ImplClient,
-    ImplFrame, ImplLifeSpanHandler, ImplLoadHandler, ImplRequest, ImplRequestHandler,
-    ImplResourceRequestHandler, LifeSpanHandler, LoadHandler, PopupFeatures, Request,
-    RequestHandler, ResourceRequestHandler, ReturnValue, RuntimeStyle, Settings as CefSettings,
+    browser_host_create_browser, execute_process, initialize, post_task, run_message_loop,
+    shutdown, wrap_app, wrap_browser_process_handler, wrap_client, wrap_display_handler,
+    wrap_life_span_handler, wrap_load_handler, wrap_request_handler,
+    wrap_resource_request_handler, wrap_task, App, Browser, BrowserProcessHandler,
+    BrowserSettings as CefBrowserSettings, Callback, CefString, Client, CommandLine,
+    DictionaryValue, DisplayHandler, Frame, ImplApp, ImplBrowser, ImplBrowserHost,
+    ImplBrowserProcessHandler, ImplClient, ImplDisplayHandler, ImplFrame, ImplLifeSpanHandler,
+    ImplLoadHandler, ImplRequest, ImplRequestHandler, ImplResourceRequestHandler, ImplTask,
+    LifeSpanHandler, LoadHandler, PopupFeatures, Rect, Request, RequestHandler,
+    ResourceRequestHandler, ReturnValue, RuntimeStyle, Settings as CefSettings, Task, ThreadId,
     WindowInfo, WindowOpenDisposition, WrapApp, WrapBrowserProcessHandler, WrapClient,
-    WrapLifeSpanHandler, WrapLoadHandler, WrapRequestHandler, WrapResourceRequestHandler,
+    WrapDisplayHandler, WrapLifeSpanHandler, WrapLoadHandler, WrapRequestHandler,
+    WrapResourceRequestHandler, WrapTask,
 };
-use local_api::SharedAppState;
+use local_api::{SharedAppState, TabSummary, UiCommand};
 use settings::{data_dir, load_settings, BrowserSettings};
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -56,7 +61,6 @@ fn exe_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Maps CEF's native resource type enum to EasyList / adblock-rust request type strings.
 fn map_resource_type(rt: cef::ResourceType) -> &'static str {
     match rt {
         cef::ResourceType::MAIN_FRAME => "main_frame",
@@ -80,21 +84,182 @@ fn is_auth_host(url: &str) -> bool {
         || lower.contains("login.live.com")
 }
 
-// Thread-safe wrapper around AdblockEngine + AppState for CEF handlers
-#[derive(Clone)]
-struct SharedBlocker {
-    adblock: Arc<Mutex<AdblockEngine>>,
-    app_state: SharedAppState,
-    home_file_url: Arc<Mutex<String>>,
+struct BrowserRegistry {
+    parent_hwnd: isize,
+    tabs: HashMap<u64, Browser>,
 }
 
-// Safety: All fields are guarded by Mutex locks.
-unsafe impl Send for SharedBlocker {}
-unsafe impl Sync for SharedBlocker {}
+// Safety: Browser handles are only created/accessed on CEF's UI thread under Mutex lock.
+unsafe impl Send for BrowserRegistry {}
+unsafe impl Sync for BrowserRegistry {}
+
+#[derive(Clone)]
+struct SharedRuntime {
+    adblock: Arc<Mutex<AdblockEngine>>,
+    app_state: SharedAppState,
+    registry: Arc<Mutex<BrowserRegistry>>,
+}
+
+unsafe impl Send for SharedRuntime {}
+unsafe impl Sync for SharedRuntime {}
+
+fn spawn_tab_on_ui(rt: &SharedRuntime, url_opt: Option<String>) {
+    let (parent_hwnd, tab_id, target_url) = {
+        let parent_hwnd = rt.registry.lock().map(|r| r.parent_hwnd).unwrap_or(0);
+        let Ok(mut st) = rt.app_state.lock() else { return };
+        let tab_id = st.next_tab_id;
+        st.next_tab_id += 1;
+        let default_home = swarm_home::home_http_url(st.port, &st.token);
+        let target_url = url_opt
+            .filter(|u| !u.trim().is_empty())
+            .unwrap_or(default_home);
+        let init_title = if target_url.starts_with("http://127.0.0.1:") {
+            "New Tab".to_string()
+        } else {
+            target_url.clone()
+        };
+        st.tabs.push(TabSummary {
+            id: tab_id,
+            title: init_title,
+            url: target_url.clone(),
+            hwnd: None,
+        });
+        st.active_tab_id = tab_id;
+        (parent_hwnd, tab_id, target_url)
+    };
+
+    if parent_hwnd == 0 {
+        return;
+    }
+    let (w, h) = win_host::client_size(parent_hwnd);
+    let bounds = Rect {
+        x: 0,
+        y: win_host::CHROME_HEIGHT,
+        width: w,
+        height: (h - win_host::CHROME_HEIGHT).max(1),
+    };
+    let window_info = WindowInfo {
+        runtime_style: RuntimeStyle::ALLOY,
+        ..Default::default()
+    }
+    .set_as_child(parent_hwnd as _, &bounds);
+
+    let mut client = Some(SwarmClient::new(rt.clone(), tab_id, false));
+    let url_cs = CefString::from(target_url.as_str());
+    let b_settings = CefBrowserSettings::default();
+    browser_host_create_browser(
+        Some(&window_info),
+        client.as_mut(),
+        Some(&url_cs),
+        Some(&b_settings),
+        None,
+        None,
+    );
+}
+
+fn switch_tab_on_ui(rt: &SharedRuntime, id: u64) {
+    let target_hwnd = {
+        let Ok(mut st) = rt.app_state.lock() else { return };
+        if let Some(tab) = st.tabs.iter().find(|t| t.id == id) {
+            let hwnd = tab.hwnd;
+            st.active_tab_id = id;
+            hwnd
+        } else {
+            return;
+        }
+    };
+    if let Some(hwnd) = target_hwnd {
+        win_host::show_active_tab(hwnd);
+    }
+}
+
+fn close_tab_on_ui(rt: &SharedRuntime, id: u64) {
+    let browser_opt = rt
+        .registry
+        .lock()
+        .ok()
+        .and_then(|mut r| r.tabs.remove(&id));
+
+    if let Some(browser) = browser_opt {
+        if let Some(host) = browser.host() {
+            host.close_browser(1);
+        }
+    }
+
+    let (next_active_hwnd, need_new_tab) = {
+        let Ok(mut st) = rt.app_state.lock() else { return };
+        let old_idx = st.tabs.iter().position(|t| t.id == id);
+        st.tabs.retain(|t| t.id != id);
+        if st.tabs.is_empty() {
+            st.active_tab_id = 0;
+            (None, true)
+        } else {
+            if st.active_tab_id == id {
+                let idx = old_idx.unwrap_or(0).min(st.tabs.len() - 1);
+                st.active_tab_id = st.tabs[idx].id;
+            }
+            let active_id = st.active_tab_id;
+            let hwnd = st.tabs.iter().find(|t| t.id == active_id).and_then(|t| t.hwnd);
+            (hwnd, false)
+        }
+    };
+
+    if need_new_tab {
+        spawn_tab_on_ui(rt, None);
+    } else if let Some(hwnd) = next_active_hwnd {
+        win_host::show_active_tab(hwnd);
+    }
+}
+
+fn active_browser(rt: &SharedRuntime) -> Option<Browser> {
+    let active_id = rt.app_state.lock().ok()?.active_tab_id;
+    rt.registry.lock().ok()?.tabs.get(&active_id).cloned()
+}
+
+wrap_task! {
+    struct UiCommandTask {
+        cmd: UiCommand,
+        rt: SharedRuntime,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            match &self.cmd {
+                UiCommand::NewTab { url } => spawn_tab_on_ui(&self.rt, url.clone()),
+                UiCommand::SwitchTab { id } => switch_tab_on_ui(&self.rt, *id),
+                UiCommand::CloseTab { id } => close_tab_on_ui(&self.rt, *id),
+                UiCommand::NavigateActive { url } => {
+                    if let Some(b) = active_browser(&self.rt) {
+                        if let Some(frame) = b.main_frame() {
+                            let cs = CefString::from(url.as_str());
+                            frame.load_url(Some(&cs));
+                        }
+                    }
+                }
+                UiCommand::GoBack => {
+                    if let Some(b) = active_browser(&self.rt) {
+                        b.go_back();
+                    }
+                }
+                UiCommand::GoForward => {
+                    if let Some(b) = active_browser(&self.rt) {
+                        b.go_forward();
+                    }
+                }
+                UiCommand::Reload => {
+                    if let Some(b) = active_browser(&self.rt) {
+                        b.reload();
+                    }
+                }
+            }
+        }
+    }
+}
 
 wrap_resource_request_handler! {
     struct SwarmResourceRequestHandler {
-        blocker: SharedBlocker,
+        rt: SharedRuntime,
+        is_chrome: bool,
     }
 
     impl ResourceRequestHandler {
@@ -105,6 +270,9 @@ wrap_resource_request_handler! {
             request: Option<&mut Request>,
             _callback: Option<&mut Callback>,
         ) -> ReturnValue {
+            if self.is_chrome {
+                return ReturnValue::CONTINUE;
+            }
             let Some(req) = request else {
                 return ReturnValue::CONTINUE;
             };
@@ -123,11 +291,10 @@ wrap_resource_request_handler! {
             }
             let req_type = req.resource_type();
 
-            // Record top-level HTTP/HTTPS navigations in Swarm History
             if matches!(req_type, cef::ResourceType::MAIN_FRAME)
                 && (url.starts_with("http://") || url.starts_with("https://"))
             {
-                if let Ok(mut st) = self.blocker.app_state.lock() {
+                if let Ok(mut st) = self.rt.app_state.lock() {
                     st.history.record(&url, &url);
                 }
             }
@@ -138,7 +305,7 @@ wrap_resource_request_handler! {
                 .unwrap_or_else(|| url.clone());
 
             let rt_str = map_resource_type(req_type);
-            if let Ok(engine) = self.blocker.adblock.lock() {
+            if let Ok(engine) = self.rt.adblock.lock() {
                 if engine.is_enabled()
                     && !engine.is_whitelisted(&source_url)
                     && engine.should_block(&url, &source_url, rt_str)
@@ -151,9 +318,63 @@ wrap_resource_request_handler! {
     }
 }
 
+wrap_display_handler! {
+    struct SwarmDisplayHandler {
+        rt: SharedRuntime,
+        tab_id: u64,
+        is_chrome: bool,
+    }
+
+    impl DisplayHandler {
+        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
+            if self.is_chrome {
+                return;
+            }
+            let Some(t) = title else { return };
+            let text = t.to_string();
+            if text.is_empty() {
+                return;
+            }
+            if let Ok(mut st) = self.rt.app_state.lock() {
+                if let Some(tab) = st.tabs.iter_mut().find(|tab| tab.id == self.tab_id) {
+                    tab.title = if text == "Swarm" && tab.url.starts_with("http://127.0.0.1:") {
+                        "New Tab".to_string()
+                    } else {
+                        text
+                    };
+                }
+            }
+        }
+
+        fn on_address_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            url: Option<&CefString>,
+        ) {
+            if self.is_chrome {
+                return;
+            }
+            if let Some(f) = frame {
+                if f.is_main() == 0 {
+                    return;
+                }
+            }
+            let Some(u) = url else { return };
+            let url_str = u.to_string();
+            if let Ok(mut st) = self.rt.app_state.lock() {
+                if let Some(tab) = st.tabs.iter_mut().find(|tab| tab.id == self.tab_id) {
+                    tab.url = url_str;
+                }
+            }
+        }
+    }
+}
+
 wrap_load_handler! {
     struct SwarmLoadHandler {
-        blocker: SharedBlocker,
+        rt: SharedRuntime,
+        is_chrome: bool,
     }
 
     impl LoadHandler {
@@ -163,33 +384,25 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             _http_status_code: i32,
         ) {
+            if self.is_chrome {
+                return;
+            }
             let Some(frame) = frame else { return };
+            if frame.is_main() == 0 {
+                return;
+            }
             let url = CefString::from(&frame.url()).to_string();
             if !url.starts_with("http://") && !url.starts_with("https://") {
                 return;
             }
+            if url.starts_with("http://127.0.0.1:") {
+                return;
+            }
 
-            let home_url = self
-                .blocker
-                .home_file_url
-                .lock()
-                .map(|s| s.clone())
-                .unwrap_or_default();
-
-            let (port, token, settings, has_update) = match self.blocker.app_state.lock() {
-                Ok(st) => (
-                    st.port,
-                    st.token.clone(),
-                    st.settings.clone(),
-                    st.update_info.is_some(),
-                ),
+            let settings = match self.rt.app_state.lock() {
+                Ok(st) => st.settings.clone(),
                 Err(_) => return,
             };
-
-            let script_url = CefString::from("swarm://topbar.js");
-            let bar_js = topbar_js::build_topbar_script(port, &token, &home_url, &settings, has_update);
-            let bar_cs = CefString::from(bar_js.as_str());
-            frame.execute_java_script(Some(&bar_cs), Some(&script_url), 0);
 
             if settings.enable_sponsorblock && url.contains("youtube.com") {
                 let sb_cs = CefString::from(privacy::SPONSORBLOCK_SCRIPT);
@@ -212,7 +425,8 @@ wrap_load_handler! {
 
 wrap_request_handler! {
     struct SwarmRequestHandler {
-        blocker: SharedBlocker,
+        rt: SharedRuntime,
+        is_chrome: bool,
     }
 
     impl RequestHandler {
@@ -226,17 +440,54 @@ wrap_request_handler! {
             _request_initiator: Option<&CefString>,
             _disable_default_handling: Option<&mut i32>,
         ) -> Option<ResourceRequestHandler> {
-            Some(SwarmResourceRequestHandler::new(self.blocker.clone()))
+            Some(SwarmResourceRequestHandler::new(
+                self.rt.clone(),
+                self.is_chrome,
+            ))
         }
     }
 }
 
 wrap_life_span_handler! {
     struct SwarmLifeSpanHandler {
-        blocker: SharedBlocker,
+        rt: SharedRuntime,
+        tab_id: u64,
+        is_chrome: bool,
     }
 
     impl LifeSpanHandler {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            let Some(b) = browser else { return };
+            let hwnd = b
+                .host()
+                .map(|h| h.window_handle() as isize)
+                .unwrap_or(0);
+
+            if self.is_chrome {
+                win_host::set_chrome_hwnd(hwnd);
+                return;
+            }
+
+            if let Ok(mut reg) = self.rt.registry.lock() {
+                reg.tabs.insert(self.tab_id, b.clone());
+            }
+
+            let is_active = if let Ok(mut st) = self.rt.app_state.lock() {
+                if let Some(tab) = st.tabs.iter_mut().find(|t| t.id == self.tab_id) {
+                    tab.hwnd = Some(hwnd);
+                }
+                st.active_tab_id == self.tab_id
+            } else {
+                false
+            };
+
+            if is_active {
+                win_host::show_active_tab(hwnd);
+            } else {
+                win_host::hide_hwnd(hwnd);
+            }
+        }
+
         fn on_before_popup(
             &self,
             _browser: Option<&mut Browser>,
@@ -260,7 +511,7 @@ wrap_life_span_handler! {
             let source = frame
                 .map(|f| CefString::from(&f.url()).to_string())
                 .unwrap_or_else(|| target.clone());
-            if let Ok(engine) = self.blocker.adblock.lock() {
+            if let Ok(engine) = self.rt.adblock.lock() {
                 if engine.is_enabled()
                     && !engine.is_whitelisted(&source)
                     && engine.should_block(&target, &source, "document")
@@ -268,67 +519,109 @@ wrap_life_span_handler! {
                     return 1; // Block popup ad silently
                 }
             }
+            // Open normal new-tab / target="_blank" links inside Swarm's tab bar
+            if !self.is_chrome && (target.starts_with("http://") || target.starts_with("https://")) {
+                let mut task = UiCommandTask::new(
+                    UiCommand::NewTab { url: Some(target) },
+                    self.rt.clone(),
+                );
+                let _ = post_task(ThreadId::UI, Some(&mut task));
+                return 1;
+            }
             0
-        }
-
-        fn on_before_close(&self, _browser: Option<&mut Browser>) {
-            quit_message_loop();
         }
     }
 }
 
 wrap_client! {
     struct SwarmClient {
-        blocker: SharedBlocker,
+        rt: SharedRuntime,
+        tab_id: u64,
+        is_chrome: bool,
     }
 
     impl Client {
         fn request_handler(&self) -> Option<RequestHandler> {
-            Some(SwarmRequestHandler::new(self.blocker.clone()))
+            Some(SwarmRequestHandler::new(self.rt.clone(), self.is_chrome))
         }
 
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(SwarmLifeSpanHandler::new(self.blocker.clone()))
+            Some(SwarmLifeSpanHandler::new(
+                self.rt.clone(),
+                self.tab_id,
+                self.is_chrome,
+            ))
+        }
+
+        fn display_handler(&self) -> Option<DisplayHandler> {
+            Some(SwarmDisplayHandler::new(
+                self.rt.clone(),
+                self.tab_id,
+                self.is_chrome,
+            ))
         }
 
         fn load_handler(&self) -> Option<LoadHandler> {
-            Some(SwarmLoadHandler::new(self.blocker.clone()))
+            Some(SwarmLoadHandler::new(self.rt.clone(), self.is_chrome))
         }
     }
 }
 
 wrap_browser_process_handler! {
     struct SwarmBrowserProcessHandler {
-        start_url: Arc<Mutex<String>>,
-        blocker: SharedBlocker,
+        initial_url: Arc<Mutex<String>>,
+        rt: SharedRuntime,
     }
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            log_startup("CEF context initialized — creating Swarm v0.2.7 Alloy window");
-            let window_info = WindowInfo {
+            log_startup("CEF context initialized — creating Swarm v0.2.8 multi-tab Win32 host");
+            let parent_hwnd = win_host::create_main_window();
+            if let Ok(mut reg) = self.rt.registry.lock() {
+                reg.parent_hwnd = parent_hwnd;
+            }
+
+            let (w, _h) = win_host::client_size(parent_hwnd);
+            let (port, token) = self
+                .rt
+                .app_state
+                .lock()
+                .map(|s| (s.port, s.token.clone()))
+                .unwrap_or((0, String::new()));
+
+            // 1. Mount dedicated top 82px Swarm Chrome (Tab Strip + Address Bar)
+            let chrome_url = format!("http://127.0.0.1:{port}/chrome?token={token}");
+            let chrome_bounds = Rect {
+                x: 0,
+                y: 0,
+                width: w,
+                height: win_host::CHROME_HEIGHT,
+            };
+            let chrome_win = WindowInfo {
                 runtime_style: RuntimeStyle::ALLOY,
                 ..Default::default()
             }
-            .set_as_popup(Default::default(), "Swarm");
-
-            let initial_url = self
-                .start_url
-                .lock()
-                .map(|s| s.clone())
-                .unwrap_or_else(|_| "https://www.twitch.tv".to_string());
-
-            let mut client = Some(SwarmClient::new(self.blocker.clone()));
-            let url = CefString::from(initial_url.as_str());
+            .set_as_child(parent_hwnd as _, &chrome_bounds);
+            let mut chrome_client = Some(SwarmClient::new(self.rt.clone(), 0, true));
+            let chrome_cs = CefString::from(chrome_url.as_str());
             let b_settings = CefBrowserSettings::default();
             browser_host_create_browser(
-                Some(&window_info),
-                client.as_mut(),
-                Some(&url),
+                Some(&chrome_win),
+                chrome_client.as_mut(),
+                Some(&chrome_cs),
                 Some(&b_settings),
                 None,
                 None,
             );
+
+            // 2. Open the first browser tab
+            let start = self
+                .initial_url
+                .lock()
+                .map(|s| s.clone())
+                .ok()
+                .filter(|s| !s.is_empty() && s != "about:blank");
+            spawn_tab_on_ui(&self.rt, start);
         }
     }
 }
@@ -336,8 +629,8 @@ wrap_browser_process_handler! {
 wrap_app! {
     struct SwarmApp {
         settings: BrowserSettings,
-        start_url: Arc<Mutex<String>>,
-        blocker: SharedBlocker,
+        initial_url: Arc<Mutex<String>>,
+        rt: SharedRuntime,
     }
 
     impl App {
@@ -346,7 +639,6 @@ wrap_app! {
             process_type: Option<&CefString>,
             command_line: Option<&mut CommandLine>,
         ) {
-            // Apply global optimization flags on the main browser process
             let is_main = process_type
                 .map(|p| p.to_string().is_empty())
                 .unwrap_or(true);
@@ -359,8 +651,8 @@ wrap_app! {
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
             Some(SwarmBrowserProcessHandler::new(
-                self.start_url.clone(),
-                self.blocker.clone(),
+                self.initial_url.clone(),
+                self.rt.clone(),
             ))
         }
     }
@@ -383,45 +675,54 @@ fn main() {
     let adblock_arc = Arc::new(Mutex::new(ab));
 
     let app_state = local_api::create_shared_state(user_settings.clone(), adblock_arc.clone());
-    let home_file_url_arc = Arc::new(Mutex::new(String::new()));
-    let blocker = SharedBlocker {
+    let registry = Arc::new(Mutex::new(BrowserRegistry {
+        parent_hwnd: 0,
+        tabs: HashMap::new(),
+    }));
+    let rt = SharedRuntime {
         adblock: adblock_arc,
         app_state: app_state.clone(),
-        home_file_url: home_file_url_arc.clone(),
+        registry,
     };
 
-    let start_url = Arc::new(Mutex::new(String::from("about:blank")));
-    let mut app = SwarmApp::new(user_settings.clone(), start_url.clone(), blocker);
+    let initial_url = Arc::new(Mutex::new(String::from("about:blank")));
+    let mut app = SwarmApp::new(user_settings.clone(), initial_url.clone(), rt.clone());
 
     if std::env::args().len() <= 1 {
-        log_startup("v0.2.7 main() entered — api_hash called, running execute_process");
+        log_startup("v0.2.8 main() entered — api_hash called, running execute_process");
     }
-    // Handle Chromium helper subprocesses (renderer / GPU / utility) — all run as swarm.exe
     let ret = execute_process(Some(main_args), Some(&mut app), std::ptr::null_mut());
     if ret >= 0 {
         std::process::exit(ret);
     }
 
-    // Main browser process only: start localhost Control Center API + generate swarm_home.html
+    // Main browser process only: register CEF UI dispatcher + start localhost API
+    {
+        let rt_for_cb = rt.clone();
+        if let Ok(mut st) = app_state.lock() {
+            st.ui_dispatch = Some(Arc::new(move |cmd: UiCommand| {
+                let mut task = UiCommandTask::new(cmd, rt_for_cb.clone());
+                let _ = post_task(ThreadId::UI, Some(&mut task));
+            }));
+        }
+    }
+
     let api_port = local_api::start_local_api(app_state.clone());
-    let home_file_url = {
+    let home_url = {
         let token = app_state
             .lock()
             .map(|s| s.token.clone())
             .unwrap_or_default();
         swarm_home::write_home_page(&user_settings, api_port, &token)
     };
-    if let Ok(mut h) = home_file_url_arc.lock() {
-        *h = home_file_url.clone();
-    }
     let resolved_start = if user_settings.home_url.starts_with("http://")
         || user_settings.home_url.starts_with("https://")
     {
         user_settings.home_url.clone()
     } else {
-        home_file_url
+        home_url
     };
-    if let Ok(mut u) = start_url.lock() {
+    if let Ok(mut u) = initial_url.lock() {
         *u = resolved_start;
     }
 
@@ -433,7 +734,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.2.7 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.2.8 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),
@@ -468,7 +769,6 @@ fn main() {
         std::process::exit(1);
     }
 
-    // Automatic background GitHub Releases check (populates Swarm Home + top bar update badge)
     if auto_check_updates && !update_repo.trim().is_empty() {
         let st_clone = app_state.clone();
         std::thread::spawn(move || match updater::check_github_release(&update_repo) {

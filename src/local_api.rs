@@ -1,8 +1,9 @@
 use crate::adblock_engine::AdblockEngine;
 use crate::bookmarks::{load_bookmarks, remove_bookmark, save_bookmarks, BookmarkItem};
+use crate::chrome_ui;
 use crate::history::HistoryStore;
 use crate::newtab_tiles::{add_tile, load_tiles, remove_tile, QuickTile};
-use crate::settings::{save_settings, BrowserSettings};
+use crate::settings::{resolve_input_to_url, save_settings, BrowserSettings};
 use crate::swarm_home;
 use crate::updater::{
     check_github_release, download_installer, launch_installer_and_replace, UpdateInfo,
@@ -16,6 +17,28 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use uuid::Uuid;
 
+#[derive(Debug, Clone, Serialize)]
+pub struct TabSummary {
+    pub id: u64,
+    pub title: String,
+    pub url: String,
+    #[serde(skip)]
+    pub hwnd: Option<isize>,
+}
+
+#[derive(Debug, Clone)]
+pub enum UiCommand {
+    NewTab { url: Option<String> },
+    SwitchTab { id: u64 },
+    CloseTab { id: u64 },
+    NavigateActive { url: String },
+    GoBack,
+    GoForward,
+    Reload,
+}
+
+pub type UiDispatcher = Arc<dyn Fn(UiCommand) + Send + Sync>;
+
 pub struct AppState {
     pub settings: BrowserSettings,
     pub adblock: Arc<Mutex<AdblockEngine>>,
@@ -26,6 +49,10 @@ pub struct AppState {
     pub update_status: String,
     pub token: String,
     pub port: u16,
+    pub tabs: Vec<TabSummary>,
+    pub active_tab_id: u64,
+    pub next_tab_id: u64,
+    pub ui_dispatch: Option<UiDispatcher>,
 }
 
 // Safety: AdblockEngine is always accessed under its Mutex lock.
@@ -61,6 +88,13 @@ pub fn start_local_api(state: SharedAppState) -> u16 {
     });
 
     port
+}
+
+fn dispatch_ui(state: &SharedAppState, cmd: UiCommand) {
+    let cb = state.lock().ok().and_then(|s| s.ui_dispatch.clone());
+    if let Some(f) = cb {
+        f(cmd);
+    }
 }
 
 fn parse_query_token(path_and_query: &str) -> (&str, Option<String>) {
@@ -164,6 +198,15 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
     let json_body: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
 
     match (method.as_str(), path) {
+        ("GET", "/chrome") => {
+            if let Ok(st) = state.lock() {
+                let html = chrome_ui::render_chrome_html(st.port, &st.token);
+                send_html(&mut stream, &html);
+                return;
+            }
+            send_response(&mut stream, "500 Internal Server Error", r#"{"error":"state lock failed"}"#);
+        }
+
         ("GET", "/home") => {
             if let Ok(st) = state.lock() {
                 let html = swarm_home::render_home_html(&st.settings, st.port, &st.token);
@@ -171,6 +214,125 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
                 return;
             }
             send_response(&mut stream, "500 Internal Server Error", r#"{"error":"state lock failed"}"#);
+        }
+
+        ("GET", "/api/tabs") => {
+            if let Ok(st) = state.lock() {
+                let payload = serde_json::json!({
+                    "active_id": st.active_tab_id,
+                    "tabs": st.tabs,
+                    "shields_enabled": st.settings.enable_adblock,
+                    "has_update": st.update_info.is_some(),
+                    "update_version": st.update_info.as_ref().map(|u| u.version.clone()),
+                });
+                send_response(&mut stream, "200 OK", &payload.to_string());
+                return;
+            }
+            send_response(&mut stream, "500 Internal Server Error", r#"{"error":"state lock failed"}"#);
+        }
+
+        ("POST", "/api/tabs/new") => {
+            let url = json_body
+                .get("url")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            dispatch_ui(&state, UiCommand::NewTab { url });
+            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+        }
+
+        ("POST", "/api/tabs/switch") => {
+            if let Some(id) = json_body.get("id").and_then(|v| v.as_u64()) {
+                dispatch_ui(&state, UiCommand::SwitchTab { id });
+                send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            } else {
+                send_response(&mut stream, "400 Bad Request", r#"{"error":"missing id"}"#);
+            }
+        }
+
+        ("POST", "/api/tabs/close") => {
+            if let Some(id) = json_body.get("id").and_then(|v| v.as_u64()) {
+                dispatch_ui(&state, UiCommand::CloseTab { id });
+                send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            } else {
+                send_response(&mut stream, "400 Bad Request", r#"{"error":"missing id"}"#);
+            }
+        }
+
+        ("POST", "/api/tabs/navigate") => {
+            let raw = json_body
+                .get("input")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if !raw.is_empty() {
+                let resolved = {
+                    let st = state.lock().ok();
+                    let engine = st
+                        .as_ref()
+                        .map(|s| s.settings.search_engine.clone())
+                        .unwrap_or_else(|| "duckduckgo".to_string());
+                    let home = st
+                        .as_ref()
+                        .map(|s| swarm_home::home_http_url(s.port, &s.token))
+                        .unwrap_or_default();
+                    let u = resolve_input_to_url(raw, &engine);
+                    if u.starts_with("swarm://") { home } else { u }
+                };
+                dispatch_ui(&state, UiCommand::NavigateActive { url: resolved });
+            }
+            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+        }
+
+        ("POST", "/api/tabs/nav") => {
+            let action = json_body
+                .get("action")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let home_url = state
+                .lock()
+                .ok()
+                .map(|s| swarm_home::home_http_url(s.port, &s.token))
+                .unwrap_or_default();
+            match action {
+                "back" => dispatch_ui(&state, UiCommand::GoBack),
+                "forward" => dispatch_ui(&state, UiCommand::GoForward),
+                "reload" => dispatch_ui(&state, UiCommand::Reload),
+                "home" => dispatch_ui(&state, UiCommand::NavigateActive { url: format!("{home_url}#home") }),
+                "settings" => dispatch_ui(&state, UiCommand::NavigateActive { url: format!("{home_url}#settings") }),
+                "updates" => dispatch_ui(&state, UiCommand::NavigateActive { url: format!("{home_url}#updates") }),
+                "shields" => dispatch_ui(&state, UiCommand::NavigateActive { url: format!("{home_url}#shields") }),
+                _ => {}
+            }
+            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+        }
+
+        ("POST", "/api/tabs/bookmark_active") => {
+            if let Ok(mut st) = state.lock() {
+                let active_id = st.active_tab_id;
+                let active = st.tabs.iter().find(|t| t.id == active_id).cloned();
+                if let Some(tab) = active {
+                    if tab.url.starts_with("http://") || tab.url.starts_with("https://") {
+                        if !tab.url.starts_with("http://127.0.0.1:") {
+                            let clean_title: String = if tab.title.trim().is_empty() {
+                                tab.url.clone()
+                            } else {
+                                tab.title.trim().chars().take(48).collect()
+                            };
+                            if !st.bookmarks.iter().any(|b| b.url == tab.url) {
+                                st.bookmarks.push(BookmarkItem {
+                                    id: Uuid::new_v4().to_string(),
+                                    title: clean_title,
+                                    url: tab.url,
+                                });
+                                save_bookmarks(&st.bookmarks);
+                            }
+                            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+                            return;
+                        }
+                    }
+                }
+            }
+            send_response(&mut stream, "200 OK", r#"{"ok":false}"#);
         }
 
         ("GET", "/api/state") => {
@@ -204,12 +366,7 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
                     ab.set_enabled(enabled);
                 }
                 let _ = save_settings(&st.settings);
-                let _ = swarm_home::write_home_page(&st.settings, st.port, &st.token);
-                send_response(
-                    &mut stream,
-                    "200 OK",
-                    &format!(r#"{{"enabled":{enabled}}}"#),
-                );
+                send_response(&mut stream, "200 OK", &format!(r#"{{"enabled":{enabled}}}"#));
                 return;
             }
             send_response(&mut stream, "500 Internal Server Error", r#"{"error":"failed"}"#);
@@ -300,7 +457,6 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
                     }
                 }
                 let _ = save_settings(&st.settings);
-                let _ = swarm_home::write_home_page(&st.settings, st.port, &st.token);
                 send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
                 return;
             }
@@ -352,7 +508,6 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
             let url = json_body.get("url").and_then(|v| v.as_str()).unwrap_or("");
             if let Ok(mut st) = state.lock() {
                 add_tile(&mut st.tiles, title, url);
-                let _ = swarm_home::write_home_page(&st.settings, st.port, &st.token);
                 let out = serde_json::to_string(&st.tiles).unwrap_or_else(|_| "[]".to_string());
                 send_response(&mut stream, "200 OK", &out);
                 return;
@@ -364,7 +519,6 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
             let id = json_body.get("id").and_then(|v| v.as_str()).unwrap_or("");
             if let Ok(mut st) = state.lock() {
                 remove_tile(&mut st.tiles, id);
-                let _ = swarm_home::write_home_page(&st.settings, st.port, &st.token);
                 let out = serde_json::to_string(&st.tiles).unwrap_or_else(|_| "[]".to_string());
                 send_response(&mut stream, "200 OK", &out);
                 return;
@@ -482,5 +636,9 @@ pub fn create_shared_state(
         update_status: format!("Current version: v{CURRENT_VERSION}"),
         token: Uuid::new_v4().to_string(),
         port: 0,
+        tabs: Vec::new(),
+        active_tab_id: 0,
+        next_tab_id: 1,
+        ui_dispatch: None,
     }))
 }
