@@ -774,9 +774,17 @@ function openDlPop(items) {{
   document.getElementById('volPop').classList.remove('show');
   renderDlPop(items);
   const pop = document.getElementById('dlPop');
+  const btn = document.getElementById('dlBtn');
+  if (btn) {{
+    const br = btn.getBoundingClientRect();
+    const popW = 330;
+    const left = Math.max(8, Math.min(window.innerWidth - popW - 8, Math.round(br.right - popW)));
+    pop.style.right = 'auto';
+    pop.style.left = left + 'px';
+  }}
   pop.classList.add('show');
   const h = Math.min(310, Math.max(130, (items ? items.length : 1) * 68 + 86));
-  setOverlay(h);
+  setOverlay(h, pop);
 }}
 
 function closeDlPop() {{
@@ -836,11 +844,32 @@ let suggestions = [];
 let sugIdx = -1;
 let overlayOpen = 0;
 
-function setOverlay(extraPx) {{
+function setOverlay(extraPx, targetEl) {{
   const px = Math.max(0, Math.min(340, Math.round(extraPx || 0)));
-  if (px === overlayOpen) return;
   overlayOpen = px;
-  api('POST', '/api/chrome/overlay', {{ extra_height: px }}).catch(() => {{}});
+  if (px <= 0) {{
+    api('POST', '/api/chrome/overlay', {{ extra_height: 0 }}).catch(() => {{}});
+    return;
+  }}
+  requestAnimationFrame(() => {{
+    const el = targetEl || ['dlPop', 'volPop', 'tabMenu', 'cmdPop', 'suggestBox']
+      .map(id => document.getElementById(id))
+      .find(node => node && node.classList.contains('show'));
+    let rect = null;
+    if (el) {{
+      const r = el.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      if (r.width > 10 && r.height > 10) {{
+        rect = {{
+          x: Math.round(r.left * dpr),
+          y: Math.round(r.top * dpr),
+          w: Math.round(r.width * dpr),
+          h: Math.round(r.height * dpr)
+        }};
+      }}
+    }}
+    api('POST', '/api/chrome/overlay', {{ extra_height: px, rect }}).catch(() => {{}});
+  }});
 }}
 
 function closeOverlays() {{
@@ -951,8 +980,21 @@ document.getElementById('volBtn').onclick = (e) => {{
   const pop = document.getElementById('volPop');
   const open = !pop.classList.contains('show');
   document.getElementById('suggestBox').classList.remove('show');
+  document.getElementById('dlPop').classList.remove('show');
+  document.getElementById('cmdPop').classList.remove('show');
+  document.getElementById('tabMenu').classList.remove('show');
+  if (open) {{
+    const btn = document.getElementById('volBtn');
+    if (btn) {{
+      const br = btn.getBoundingClientRect();
+      const popW = 260;
+      const left = Math.max(8, Math.min(window.innerWidth - popW - 8, Math.round(br.right - popW)));
+      pop.style.right = 'auto';
+      pop.style.left = left + 'px';
+    }}
+  }}
   pop.classList.toggle('show', open);
-  setOverlay(open ? 120 : 0);
+  setOverlay(open ? 215 : 0, open ? pop : null);
 }};
 
 const volSlider = document.getElementById('volSlider');

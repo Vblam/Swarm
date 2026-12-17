@@ -263,7 +263,10 @@ fn spawn_tab_on_ui(rt: &SharedRuntime, url_opt: Option<String>, activate: bool) 
 
     let mut client = Some(SwarmClient::new(rt.clone(), tab_id, false));
     let url_cs = CefString::from(target_url.as_str());
-    let b_settings = CefBrowserSettings::default();
+    let b_settings = CefBrowserSettings {
+        background_color: 0xFF07060D,
+        ..Default::default()
+    };
     browser_host_create_browser(
         Some(&window_info),
         client.as_mut(),
@@ -1471,7 +1474,10 @@ wrap_browser_process_handler! {
             .set_as_child(isize_to_cef_hwnd(parent_hwnd), &chrome_bounds);
             let mut chrome_client = Some(SwarmClient::new(self.rt.clone(), 0, true));
             let chrome_cs = CefString::from(chrome_url.as_str());
-            let b_settings = CefBrowserSettings::default();
+            let b_settings = CefBrowserSettings {
+        background_color: 0xFF07060D,
+        ..Default::default()
+    };
             browser_host_create_browser(
                 Some(&chrome_win),
                 chrome_client.as_mut(),
@@ -1691,7 +1697,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.5.1 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.5.5 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),
@@ -1712,6 +1718,7 @@ fn main() {
         locales_dir_path: CefString::from(loc_str.as_str()),
         log_file: CefString::from(log_str.as_str()),
         persist_session_cookies: 1,
+        background_color: 0xFF07060D,
         user_agent_product: CefString::from("Chrome/158.0.0.0"),
         ..Default::default()
     };

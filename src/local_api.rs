@@ -458,7 +458,14 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
                 .get("extra_height")
                 .and_then(|v| v.as_i64())
                 .unwrap_or(0) as i32;
-            win_host::set_chrome_overlay_extra(extra);
+            let rect = json_body.get("rect").and_then(|r| {
+                let x = r.get("x")?.as_i64()? as i32;
+                let y = r.get("y")?.as_i64()? as i32;
+                let w = r.get("w")?.as_i64()? as i32;
+                let h = r.get("h")?.as_i64()? as i32;
+                Some((x, y, w, h))
+            });
+            win_host::set_chrome_overlay_rect(extra, rect);
             send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
         }
 

@@ -195,7 +195,7 @@ mod imp {
             let hinstance = GetModuleHandleW(std::ptr::null());
             let class_name = wide("SwarmBrowserMainWindow");
             let title = wide("Swarm");
-            let bg_brush = CreateSolidBrush(0x00140E0B);
+            let bg_brush = CreateSolidBrush(0x000D0607);
 
             // Load Swarm's custom .ico next to swarm.exe
             let icon_handle = std::env::current_exe()
@@ -308,10 +308,62 @@ mod imp {
         }
     }
 
-    pub fn set_chrome_overlay_extra(extra: i32) {
-        let clamped = extra.clamp(0, 360);
-        if CHROME_OVERLAY_EXTRA.swap(clamped, Ordering::SeqCst) == clamped {
+    static CHROME_OVERLAY_RECT: std::sync::Mutex<Option<(i32, i32, i32, i32)>> =
+        std::sync::Mutex::new(None);
+
+    unsafe fn apply_chrome_region(chrome: HWND, w: i32, ch: i32, extra: i32) {
+        const RGN_OR: i32 = 2;
+        extern "system" {
+            fn CreateRectRgn(x1: i32, y1: i32, x2: i32, y2: i32) -> isize;
+            fn CreateRoundRectRgn(x1: i32, y1: i32, x2: i32, y2: i32, cx: i32, cy: i32) -> isize;
+            fn CombineRgn(hrgn_dst: isize, hrgn_src1: isize, hrgn_src2: isize, mode: i32) -> i32;
+            fn DeleteObject(ho: isize) -> i32;
+            fn SetWindowRgn(hwnd: HWND, hrgn: isize, redraw: i32) -> i32;
+        }
+
+        if extra <= 0 {
+            let _ = SetWindowRgn(chrome, 0, 1);
             return;
+        }
+        let rect_opt = CHROME_OVERLAY_RECT.lock().ok().and_then(|g| *g);
+        if let Some((rx, ry, rw, rh)) = rect_opt {
+            if rw > 10 && rh > 10 {
+                let rgn_bar = CreateRectRgn(0, 0, w.max(1), ch.max(1));
+                let rgn_pop = CreateRoundRectRgn(
+                    (rx - 2).max(0),
+                    (ry - 2).max(0),
+                    rx + rw + 2,
+                    ry + rh + 2,
+                    16,
+                    16,
+                );
+                let rgn_out = CreateRectRgn(0, 0, 0, 0);
+                if rgn_bar != 0 && rgn_pop != 0 && rgn_out != 0 {
+                    CombineRgn(rgn_out, rgn_bar, rgn_pop, RGN_OR);
+                    let _ = DeleteObject(rgn_bar);
+                    let _ = DeleteObject(rgn_pop);
+                    if SetWindowRgn(chrome, rgn_out, 1) == 0 {
+                        let _ = DeleteObject(rgn_out);
+                    }
+                    return;
+                }
+                if rgn_bar != 0 { let _ = DeleteObject(rgn_bar); }
+                if rgn_pop != 0 { let _ = DeleteObject(rgn_pop); }
+                if rgn_out != 0 { let _ = DeleteObject(rgn_out); }
+            }
+        }
+        let _ = SetWindowRgn(chrome, 0, 1);
+    }
+
+    pub fn set_chrome_overlay_extra(extra: i32) {
+        set_chrome_overlay_rect(extra, None);
+    }
+
+    pub fn set_chrome_overlay_rect(extra: i32, rect: Option<(i32, i32, i32, i32)>) {
+        let clamped = extra.clamp(0, 360);
+        CHROME_OVERLAY_EXTRA.store(clamped, Ordering::SeqCst);
+        if let Ok(mut g) = CHROME_OVERLAY_RECT.lock() {
+            *g = if clamped > 0 { rect } else { None };
         }
         let parent = PARENT_HWND.load(Ordering::SeqCst);
         let (w, h) = client_size(parent);
@@ -328,6 +380,7 @@ mod imp {
                     (ch + clamped).min(h.max(ch)),
                     SWP_NOACTIVATE,
                 );
+                apply_chrome_region(chrome as HWND, w, ch, clamped);
             }
         }
     }
@@ -503,6 +556,7 @@ mod imp {
     pub fn create_main_window(_show_bookmarks_bar: bool) -> isize { 0 }
     pub fn client_size(_parent_hwnd: isize) -> (i32, i32) { (1340, 840) }
     pub fn set_chrome_overlay_extra(_extra: i32) {}
+    pub fn set_chrome_overlay_rect(_extra: i32, _rect: Option<(i32, i32, i32, i32)>) {}
     pub fn set_chrome_height(_height: i32) {}
     pub fn set_chrome_hwnd(_hwnd: isize) {}
     pub fn set_fullscreen(_entering: bool, _hide_chrome: bool) {}
