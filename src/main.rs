@@ -22,7 +22,6 @@ mod updater;
 use adblock_engine::AdblockEngine;
 use cef::args::Args;
 use cef::rc::Rc;
-use cef::sys::cef_resource_type_t;
 use cef::{
     browser_host_create_browser, execute_process, initialize, quit_message_loop, run_message_loop,
     shutdown, wrap_app, wrap_browser_process_handler, wrap_client, wrap_life_span_handler,
@@ -40,18 +39,17 @@ use std::sync::{Arc, Mutex};
 
 /// Maps CEF's native resource type enum to EasyList / adblock-rust request type strings.
 fn map_resource_type(rt: cef::ResourceType) -> &'static str {
-    match rt.0 {
-        x if x == cef_resource_type_t::RT_MAIN_FRAME as i32 => "main_frame",
-        x if x == cef_resource_type_t::RT_SUB_FRAME as i32 => "sub_frame",
-        x if x == cef_resource_type_t::RT_STYLESHEET as i32 => "stylesheet",
-        x if x == cef_resource_type_t::RT_SCRIPT as i32 => "script",
-        x if x == cef_resource_type_t::RT_IMAGE as i32 => "image",
-        x if x == cef_resource_type_t::RT_FONT_RESOURCE as i32 => "font",
-        x if x == cef_resource_type_t::RT_SUB_RESOURCE as i32 => "other",
-        x if x == cef_resource_type_t::RT_OBJECT as i32 => "object",
-        x if x == cef_resource_type_t::RT_MEDIA as i32 => "media",
-        x if x == cef_resource_type_t::RT_XHR as i32 => "xmlhttprequest",
-        x if x == cef_resource_type_t::RT_PING as i32 => "ping",
+    match rt {
+        cef::ResourceType::MAIN_FRAME => "main_frame",
+        cef::ResourceType::SUB_FRAME => "sub_frame",
+        cef::ResourceType::STYLESHEET => "stylesheet",
+        cef::ResourceType::SCRIPT => "script",
+        cef::ResourceType::IMAGE => "image",
+        cef::ResourceType::FONT_RESOURCE => "font",
+        cef::ResourceType::OBJECT => "object",
+        cef::ResourceType::MEDIA => "media",
+        cef::ResourceType::XHR => "xmlhttprequest",
+        cef::ResourceType::PING => "ping",
         _ => "other",
     }
 }

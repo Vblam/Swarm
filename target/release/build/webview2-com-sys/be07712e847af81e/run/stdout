@@ -1,2 +1,0 @@
-cargo:rustc-link-search=native=C:\Users\Vblam\Downloads\swarm-browser-rust\swarm\target\release\build\webview2-com-sys/be07712e847af81e\out\x64
-cargo:rustc-link-lib=advapi32
