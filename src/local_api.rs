@@ -28,7 +28,7 @@ pub struct TabSummary {
 
 #[derive(Debug, Clone)]
 pub enum UiCommand {
-    NewTab { url: Option<String> },
+    NewTab { url: Option<String>, activate: bool },
     SwitchTab { id: u64 },
     CloseTab { id: u64 },
     NavigateActive { url: String },
@@ -236,7 +236,11 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
                 .get("url")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
-            dispatch_ui(&state, UiCommand::NewTab { url });
+            let activate = json_body
+                .get("activate")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            dispatch_ui(&state, UiCommand::NewTab { url, activate });
             send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
         }
 

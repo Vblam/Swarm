@@ -114,7 +114,7 @@ struct SharedRuntime {
 unsafe impl Send for SharedRuntime {}
 unsafe impl Sync for SharedRuntime {}
 
-fn spawn_tab_on_ui(rt: &SharedRuntime, url_opt: Option<String>) {
+fn spawn_tab_on_ui(rt: &SharedRuntime, url_opt: Option<String>, activate: bool) {
     let (parent_hwnd, tab_id, target_url) = {
         let parent_hwnd = rt.registry.lock().map(|r| r.parent_hwnd).unwrap_or(0);
         let Ok(mut st) = rt.app_state.lock() else { return };
@@ -135,7 +135,9 @@ fn spawn_tab_on_ui(rt: &SharedRuntime, url_opt: Option<String>) {
             url: target_url.clone(),
             hwnd: None,
         });
-        st.active_tab_id = tab_id;
+        if activate || st.active_tab_id == 0 {
+            st.active_tab_id = tab_id;
+        }
         (parent_hwnd, tab_id, target_url)
     };
 
@@ -216,7 +218,7 @@ fn close_tab_on_ui(rt: &SharedRuntime, id: u64) {
     };
 
     if need_new_tab {
-        spawn_tab_on_ui(rt, None);
+        spawn_tab_on_ui(rt, None, true);
     } else if let Some(hwnd) = next_active_hwnd {
         win_host::show_active_tab(hwnd);
     }
@@ -236,7 +238,7 @@ wrap_task! {
     impl Task {
         fn execute(&self) {
             match &self.cmd {
-                UiCommand::NewTab { url } => spawn_tab_on_ui(&self.rt, url.clone()),
+                UiCommand::NewTab { url, activate } => spawn_tab_on_ui(&self.rt, url.clone(), *activate),
                 UiCommand::SwitchTab { id } => switch_tab_on_ui(&self.rt, *id),
                 UiCommand::CloseTab { id } => close_tab_on_ui(&self.rt, *id),
                 UiCommand::NavigateActive { url } => {
@@ -456,6 +458,50 @@ wrap_request_handler! {
                 self.is_chrome,
             ))
         }
+
+        fn on_open_urlfrom_tab(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            target_url: Option<&CefString>,
+            target_disposition: WindowOpenDisposition,
+            _user_gesture: i32,
+        ) -> i32 {
+            if self.is_chrome {
+                return 0;
+            }
+            let Some(url_cs) = target_url else {
+                return 0;
+            };
+            let target = url_cs.to_string();
+            if target.starts_with("http://") || target.starts_with("https://") {
+                let activate = !matches!(target_disposition, WindowOpenDisposition::NEW_BACKGROUND_TAB);
+                let mut task = UiCommandTask::new(
+                    UiCommand::NewTab {
+                        url: Some(target),
+                        activate,
+                    },
+                    self.rt.clone(),
+                );
+                let _ = post_task(ThreadId::UI, Some(&mut task));
+                return 1;
+            }
+            0
+        }
+
+        fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
+            if !self.is_chrome {
+                // Destroy ONLY this tab's child HWND so CEF does not send WM_CLOSE to the main window
+                if let Some(b) = browser {
+                    if let Some(host) = b.host() {
+                        let hwnd = cef_hwnd_to_isize(host.window_handle());
+                        win_host::destroy_child_hwnd(hwnd);
+                    }
+                }
+                return 1;
+            }
+            0
+        }
     }
 }
 
@@ -533,7 +579,7 @@ wrap_life_span_handler! {
             // Open normal new-tab / target="_blank" links inside Swarm's tab bar
             if !self.is_chrome && (target.starts_with("http://") || target.starts_with("https://")) {
                 let mut task = UiCommandTask::new(
-                    UiCommand::NewTab { url: Some(target) },
+                    UiCommand::NewTab { url: Some(target), activate: true },
                     self.rt.clone(),
                 );
                 let _ = post_task(ThreadId::UI, Some(&mut task));
@@ -586,7 +632,7 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            log_startup("CEF context initialized — creating Swarm v0.2.8 multi-tab Win32 host");
+            log_startup("CEF context initialized — creating Swarm v0.2.9 multi-tab Win32 host");
             let parent_hwnd = win_host::create_main_window();
             if let Ok(mut reg) = self.rt.registry.lock() {
                 reg.parent_hwnd = parent_hwnd;
@@ -632,7 +678,7 @@ wrap_browser_process_handler! {
                 .map(|s| s.clone())
                 .ok()
                 .filter(|s| !s.is_empty() && s != "about:blank");
-            spawn_tab_on_ui(&self.rt, start);
+            spawn_tab_on_ui(&self.rt, start, true);
         }
     }
 }
@@ -700,7 +746,7 @@ fn main() {
     let mut app = SwarmApp::new(user_settings.clone(), initial_url.clone(), rt.clone());
 
     if std::env::args().len() <= 1 {
-        log_startup("v0.2.8 main() entered — api_hash called, running execute_process");
+        log_startup("v0.2.9 main() entered — api_hash called, running execute_process");
     }
     let ret = execute_process(Some(main_args), Some(&mut app), std::ptr::null_mut());
     if ret >= 0 {
@@ -745,7 +791,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.2.8 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.2.9 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),

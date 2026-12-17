@@ -64,7 +64,7 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
     font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
   }}
   .topbar {{
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px;
     padding: 14px 24px; border-bottom: 1px solid var(--border);
     background: rgba(11,14,20,0.72); backdrop-filter: blur(12px);
     position: sticky; top: 0; z-index: 20;
@@ -79,6 +79,7 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
   .nav button:hover {{ color: var(--text); background: var(--panel); }}
   .nav button.active {{ color: var(--text); background: var(--panel-hover); border-color: var(--border); }}
   .shields-pill {{
+    justify-self: end;
     display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px;
     border-radius: 999px; background: var(--panel); border: 1px solid var(--border);
     font-size: 12px; font-weight: 600; color: var(--text); cursor: pointer;
@@ -110,9 +111,9 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
   .btn:hover {{ background: var(--accent-soft); }}
   .btn.ghost {{ background: var(--panel); color: var(--text); border: 1px solid var(--border); }}
   .btn.danger {{ background: rgba(239,68,68,0.18); color: #fca5a5; border: 1px solid rgba(239,68,68,0.4); }}
-  .tiles {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 12px; width: 100%; margin-top: 10px; }}
+  .tiles {{ display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; width: 100%; max-width: 780px; margin-top: 10px; }}
   .tile {{
-    position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px;
+    position: relative; width: 112px; display: flex; flex-direction: column; align-items: center; gap: 8px;
     padding: 16px 10px; border-radius: 14px; background: var(--panel); border: 1px solid var(--border);
     color: var(--text); text-decoration: none;
   }}
@@ -366,6 +367,7 @@ function renderTiles(tiles) {{
     const a = document.createElement('a');
     a.className = 'tile';
     a.href = t.url;
+    a.onauxclick = (ev) => {{ if (ev.button === 1) {{ ev.preventDefault(); api('POST', '/api/tabs/new', {{ url: t.url, activate: false }}); }} }};
     const ch = (t.title || 'S').charAt(0).toUpperCase();
     a.innerHTML = `<div class="tile-icon">${{ch}}</div><div class="tile-title"></div>`;
     a.querySelector('.tile-title').textContent = t.title;
@@ -386,7 +388,7 @@ function renderBookmarks(items) {{
   el.innerHTML = '';
   (items || []).forEach(b => {{
     const row = document.createElement('div'); row.className = 'list-item';
-    const a = document.createElement('a'); a.href = b.url; a.textContent = `${{b.title}} — ${{b.url}}`;
+    const a = document.createElement('a'); a.href = b.url; a.textContent = `${{b.title}} — ${{b.url}}`; a.onauxclick = (ev) => {{ if (ev.button === 1) {{ ev.preventDefault(); api('POST', '/api/tabs/new', {{ url: b.url, activate: false }}); }} }};
     const del = document.createElement('button'); del.className = 'btn danger'; del.textContent = 'Remove';
     del.onclick = async () => {{
       const next = await api('POST', '/api/bookmarks/remove', {{ id: b.id }});
@@ -404,7 +406,7 @@ function renderHistory(items) {{
   }}
   items.forEach(h => {{
     const row = document.createElement('div'); row.className = 'list-item';
-    const a = document.createElement('a'); a.href = h.url; a.textContent = h.title || h.url;
+    const a = document.createElement('a'); a.href = h.url; a.textContent = h.title || h.url; a.onauxclick = (ev) => {{ if (ev.button === 1) {{ ev.preventDefault(); api('POST', '/api/tabs/new', {{ url: h.url, activate: false }}); }} }};
     const del = document.createElement('button'); del.className = 'btn ghost'; del.textContent = '×';
     del.onclick = async () => {{
       await api('POST', '/api/history/delete', {{ id: h.id }});

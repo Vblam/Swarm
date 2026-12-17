@@ -15,7 +15,7 @@ mod imp {
     use windows_sys::Win32::Graphics::Gdi::CreateSolidBrush;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, GetClientRect, LoadCursorW, MoveWindow, RegisterClassW,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, LoadCursorW, MoveWindow, RegisterClassW,
         ShowWindow, CW_USEDEFAULT, IDC_ARROW, SW_HIDE, SW_SHOW, WM_DESTROY, WM_SIZE, WNDCLASSW,
         WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
@@ -123,6 +123,16 @@ mod imp {
         layout_children(parent);
     }
 
+
+    pub fn destroy_child_hwnd(hwnd: isize) {
+        if hwnd != 0 {
+            let _ = ACTIVE_TAB_HWND.compare_exchange(hwnd, 0, Ordering::SeqCst, Ordering::SeqCst);
+            unsafe {
+                let _ = DestroyWindow(hwnd as HWND);
+            }
+        }
+    }
+
     pub fn hide_hwnd(hwnd: isize) {
         if hwnd != 0 {
             unsafe {
@@ -152,6 +162,7 @@ mod imp {
     pub fn create_main_window() -> isize { 0 }
     pub fn client_size(_parent_hwnd: isize) -> (i32, i32) { (1340, 840) }
     pub fn set_chrome_hwnd(_hwnd: isize) {}
+    pub fn destroy_child_hwnd(_hwnd: isize) {}
     pub fn hide_hwnd(_hwnd: isize) {}
     pub fn show_active_tab(_hwnd: isize) {}
 }
