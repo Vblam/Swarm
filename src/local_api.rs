@@ -9,6 +9,7 @@ use crate::updater::{
     check_github_release, download_installer, launch_installer_and_replace, UpdateInfo,
     CURRENT_VERSION,
 };
+use crate::win_host;
 use serde::Serialize;
 use serde_json::Value;
 use std::io::{Read, Write};
@@ -22,8 +23,26 @@ pub struct TabSummary {
     pub id: u64,
     pub title: String,
     pub url: String,
+    pub is_loading: bool,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+    pub muted: bool,
     #[serde(skip)]
     pub hwnd: Option<isize>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DownloadEntry {
+    pub id: u32,
+    pub filename: String,
+    pub full_path: String,
+    pub url: String,
+    pub received_bytes: i64,
+    pub total_bytes: i64,
+    pub percent: i32,
+    pub complete: bool,
+    pub canceled: bool,
+    pub in_progress: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -31,6 +50,15 @@ pub enum UiCommand {
     NewTab { url: Option<String>, activate: bool },
     SwitchTab { id: u64 },
     CloseTab { id: u64 },
+    CloseActiveTab,
+    ReopenClosedTab,
+    CycleTab { reverse: bool },
+    SwitchTabIndex { index: usize },
+    FocusAddressBar,
+    ToggleMuteTab { id: u64 },
+    ToggleBookmarksBar,
+    ZoomDelta { delta: f64 },
+    ZoomReset,
     NavigateActive { url: String },
     GoBack,
     GoForward,
@@ -45,6 +73,8 @@ pub struct AppState {
     pub bookmarks: Vec<BookmarkItem>,
     pub tiles: Vec<QuickTile>,
     pub history: HistoryStore,
+    pub downloads: Vec<DownloadEntry>,
+    pub closed_tabs: Vec<String>,
     pub update_info: Option<UpdateInfo>,
     pub update_status: String,
     pub token: String,
@@ -68,6 +98,7 @@ struct StateResponse<'a> {
     bookmarks: &'a [BookmarkItem],
     tiles: &'a [QuickTile],
     history: Vec<crate::history::HistoryEntry>,
+    downloads: &'a [DownloadEntry],
     update_info: &'a Option<UpdateInfo>,
     update_status: &'a str,
 }
@@ -218,10 +249,15 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
 
         ("GET", "/api/tabs") => {
             if let Ok(st) = state.lock() {
+                let active_downloads = st.downloads.iter().filter(|d| d.in_progress && !d.complete && !d.canceled).count();
                 let payload = serde_json::json!({
                     "active_id": st.active_tab_id,
                     "tabs": st.tabs,
                     "shields_enabled": st.settings.enable_adblock,
+                    "show_bookmarks_bar": st.settings.show_bookmarks_bar,
+                    "bookmarks": st.bookmarks,
+                    "theme": st.settings.theme,
+                    "active_downloads": active_downloads,
                     "has_update": st.update_info.is_some(),
                     "update_version": st.update_info.as_ref().map(|u| u.version.clone()),
                 });
@@ -256,6 +292,15 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
         ("POST", "/api/tabs/close") => {
             if let Some(id) = json_body.get("id").and_then(|v| v.as_u64()) {
                 dispatch_ui(&state, UiCommand::CloseTab { id });
+                send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            } else {
+                send_response(&mut stream, "400 Bad Request", r#"{"error":"missing id"}"#);
+            }
+        }
+
+        ("POST", "/api/tabs/mute") => {
+            if let Some(id) = json_body.get("id").and_then(|v| v.as_u64()) {
+                dispatch_ui(&state, UiCommand::ToggleMuteTab { id });
                 send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
             } else {
                 send_response(&mut stream, "400 Bad Request", r#"{"error":"missing id"}"#);
@@ -305,7 +350,21 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
                 "settings" => dispatch_ui(&state, UiCommand::NewTab { url: Some(format!("{home_url}#settings")), activate: true }),
                 "updates" => dispatch_ui(&state, UiCommand::NewTab { url: Some(format!("{home_url}#updates")), activate: true }),
                 "shields" => dispatch_ui(&state, UiCommand::NewTab { url: Some(format!("{home_url}#shields")), activate: true }),
+                "downloads" => dispatch_ui(&state, UiCommand::NewTab { url: Some(format!("{home_url}#downloads")), activate: true }),
                 _ => {}
+            }
+            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+        }
+
+        ("POST", "/api/downloads/open_folder") => {
+            let dl_dir = state
+                .lock()
+                .ok()
+                .map(|s| s.settings.download_dir.clone())
+                .unwrap_or_else(|| ".".to_string());
+            #[cfg(target_os = "windows")]
+            {
+                let _ = std::process::Command::new("explorer").arg(&dl_dir).spawn();
             }
             send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
         }
@@ -348,6 +407,7 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
                     bookmarks: &st.bookmarks,
                     tiles: &st.tiles,
                     history: hist,
+                    downloads: &st.downloads,
                     update_info: &st.update_info,
                     update_status: &st.update_status,
                 };
@@ -417,6 +477,17 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
                 }
                 if let Some(v) = json_body.get("home_url").and_then(|x| x.as_str()) {
                     st.settings.home_url = v.trim().to_string();
+                }
+                if let Some(v) = json_body.get("show_bookmarks_bar").and_then(|x| x.as_bool()) {
+                    st.settings.show_bookmarks_bar = v;
+                    win_host::set_chrome_height(if v {
+                        win_host::CHROME_HEIGHT_WITH_BM
+                    } else {
+                        win_host::CHROME_HEIGHT_BASE
+                    });
+                }
+                if let Some(v) = json_body.get("restore_session").and_then(|x| x.as_bool()) {
+                    st.settings.restore_session = v;
                 }
                 if let Some(v) = json_body.get("gpu_backend").and_then(|x| x.as_str()) {
                     st.settings.gpu_backend = v.to_string();
@@ -636,6 +707,8 @@ pub fn create_shared_state(
         bookmarks: load_bookmarks(),
         tiles: load_tiles(),
         history: HistoryStore::load(),
+        downloads: Vec::new(),
+        closed_tabs: Vec::new(),
         update_info: None,
         update_status: format!("Current version: v{CURRENT_VERSION}"),
         token: Uuid::new_v4().to_string(),

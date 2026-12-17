@@ -1,10 +1,23 @@
-use std::sync::atomic::{AtomicIsize, Ordering};
+use crate::local_api::UiCommand;
+use std::sync::atomic::{AtomicI32, AtomicIsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
-pub const CHROME_HEIGHT: i32 = 82;
+pub const CHROME_HEIGHT_BASE: i32 = 82;
+pub const CHROME_HEIGHT_WITH_BM: i32 = 112;
 
+static CHROME_HEIGHT: AtomicI32 = AtomicI32::new(CHROME_HEIGHT_BASE);
 static PARENT_HWND: AtomicIsize = AtomicIsize::new(0);
 static CHROME_HWND: AtomicIsize = AtomicIsize::new(0);
 static ACTIVE_TAB_HWND: AtomicIsize = AtomicIsize::new(0);
+static KEY_CALLBACK: OnceLock<Arc<dyn Fn(UiCommand) + Send + Sync>> = OnceLock::new();
+
+pub fn current_chrome_height() -> i32 {
+    CHROME_HEIGHT.load(Ordering::SeqCst)
+}
+
+pub fn register_shortcut_handler(cb: Arc<dyn Fn(UiCommand) + Send + Sync>) {
+    let _ = KEY_CALLBACK.set(cb);
+}
 
 #[cfg(windows)]
 mod imp {
@@ -14,12 +27,20 @@ mod imp {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::CreateSolidBrush;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyState, SetFocus, VK_CONTROL, VK_F5, VK_LEFT, VK_MENU, VK_OEM_MINUS, VK_OEM_PLUS,
+        VK_RIGHT, VK_SHIFT, VK_TAB,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, LoadCursorW, MoveWindow, RegisterClassW,
-        ShowWindow, CW_USEDEFAULT, IDC_ARROW, SW_HIDE, SW_SHOW, WM_DESTROY, WM_SIZE, WNDCLASSW,
+        CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, LoadCursorW,
+        LoadImageW, MoveWindow, RegisterClassW, SendMessageW, SetWindowsHookExW, ShowWindow,
+        CW_USEDEFAULT, HHOOK, ICON_BIG, ICON_SMALL, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE,
+        LR_LOADFROMFILE, SW_HIDE, SW_SHOW, WH_KEYBOARD, WM_DESTROY, WM_SETICON, WM_SIZE, WNDCLASSW,
         WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
 
+    static KEY_HOOK: AtomicIsize = AtomicIsize::new(0);
 
     #[link(name = "dwmapi")]
     extern "system" {
@@ -33,7 +54,6 @@ mod imp {
 
     fn apply_dark_titlebar(hwnd: HWND) {
         unsafe {
-            // DWMWA_USE_IMMERSIVE_DARK_MODE = 20
             let dark: i32 = 1;
             let _ = DwmSetWindowAttribute(
                 hwnd,
@@ -41,7 +61,7 @@ mod imp {
                 &dark as *const i32 as *const core::ffi::c_void,
                 std::mem::size_of::<i32>() as u32,
             );
-            // DWMWA_CAPTION_COLOR = 35 (#0b0e14 -> COLORREF 0x00140E0B)
+            // #0b0e14 -> COLORREF 0x00140E0B
             let caption_color: u32 = 0x00140E0B;
             let _ = DwmSetWindowAttribute(
                 hwnd,
@@ -49,7 +69,6 @@ mod imp {
                 &caption_color as *const u32 as *const core::ffi::c_void,
                 std::mem::size_of::<u32>() as u32,
             );
-            // DWMWA_TEXT_COLOR = 36 (#f3f4f6 -> COLORREF 0x00F6F4F3)
             let text_color: u32 = 0x00F6F4F3;
             let _ = DwmSetWindowAttribute(
                 hwnd,
@@ -57,7 +76,6 @@ mod imp {
                 &text_color as *const u32 as *const core::ffi::c_void,
                 std::mem::size_of::<u32>() as u32,
             );
-            // DWMWA_BORDER_COLOR = 34 (#0b0e14)
             let _ = DwmSetWindowAttribute(
                 hwnd,
                 34,
@@ -69,6 +87,61 @@ mod imp {
 
     fn wide(s: &str) -> Vec<u16> {
         OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    fn is_down(vk: u16) -> bool {
+        unsafe { (GetKeyState(vk as i32) as u16 & 0x8000) != 0 }
+    }
+
+    unsafe extern "system" fn keyboard_hook_proc(
+        code: i32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        let hook = KEY_HOOK.load(Ordering::SeqCst) as HHOOK;
+        // Only handle key-down events (bit 31 of lparam == 0)
+        if code >= 0 && (lparam & (1isize << 31)) == 0 {
+            let vk = wparam as u16;
+            let ctrl = is_down(VK_CONTROL);
+            let shift = is_down(VK_SHIFT);
+            let alt = is_down(VK_MENU);
+
+            let cmd = if ctrl && !alt {
+                match vk {
+                    0x54 if shift => Some(UiCommand::ReopenClosedTab), // Ctrl+Shift+T
+                    0x54 => Some(UiCommand::NewTab { url: None, activate: true }), // Ctrl+T
+                    0x57 => Some(UiCommand::CloseActiveTab),           // Ctrl+W
+                    0x4C => Some(UiCommand::FocusAddressBar),          // Ctrl+L
+                    0x52 => Some(UiCommand::Reload),                   // Ctrl+R
+                    0x42 if shift => Some(UiCommand::ToggleBookmarksBar), // Ctrl+Shift+B
+                    x if x == VK_TAB => Some(UiCommand::CycleTab { reverse: shift }),
+                    0x31..=0x39 => Some(UiCommand::SwitchTabIndex { index: (vk - 0x31) as usize }),
+                    x if x == VK_OEM_PLUS => Some(UiCommand::ZoomDelta { delta: 0.5 }),
+                    x if x == VK_OEM_MINUS => Some(UiCommand::ZoomDelta { delta: -0.5 }),
+                    0x30 => Some(UiCommand::ZoomReset),                // Ctrl+0
+                    _ => None,
+                }
+            } else if alt && !ctrl {
+                match vk {
+                    x if x == VK_LEFT => Some(UiCommand::GoBack),
+                    x if x == VK_RIGHT => Some(UiCommand::GoForward),
+                    0x44 => Some(UiCommand::FocusAddressBar), // Alt+D
+                    _ => None,
+                }
+            } else if !ctrl && !alt && vk == VK_F5 {
+                Some(UiCommand::Reload)
+            } else {
+                None
+            };
+
+            if let Some(c) = cmd {
+                if let Some(cb) = KEY_CALLBACK.get() {
+                    cb(c);
+                    return 1;
+                }
+            }
+        }
+        CallNextHookEx(hook, code, wparam, lparam)
     }
 
     unsafe extern "system" fn wnd_proc(
@@ -90,13 +163,38 @@ mod imp {
         }
     }
 
-    pub fn create_main_window() -> isize {
+    pub fn create_main_window(show_bookmarks_bar: bool) -> isize {
+        CHROME_HEIGHT.store(
+            if show_bookmarks_bar {
+                CHROME_HEIGHT_WITH_BM
+            } else {
+                CHROME_HEIGHT_BASE
+            },
+            Ordering::SeqCst,
+        );
         unsafe {
             let hinstance = GetModuleHandleW(std::ptr::null());
             let class_name = wide("SwarmBrowserMainWindow");
             let title = wide("Swarm");
-            // Dark #0d1017 background brush (COLORREF = 0x00BBGGRR)
             let bg_brush = CreateSolidBrush(0x00140E0B);
+
+            // Load Swarm's custom .ico next to swarm.exe
+            let icon_handle = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.join("swarm.ico")))
+                .filter(|p| p.exists())
+                .map(|p| {
+                    let wp = wide(&p.to_string_lossy());
+                    LoadImageW(
+                        std::ptr::null_mut(),
+                        wp.as_ptr(),
+                        IMAGE_ICON,
+                        0,
+                        0,
+                        LR_LOADFROMFILE | LR_DEFAULTSIZE,
+                    )
+                })
+                .unwrap_or(std::ptr::null_mut());
 
             let wc = WNDCLASSW {
                 style: 0,
@@ -104,7 +202,7 @@ mod imp {
                 cbClsExtra: 0,
                 cbWndExtra: 0,
                 hInstance: hinstance,
-                hIcon: std::ptr::null_mut(),
+                hIcon: icon_handle,
                 hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
                 hbrBackground: bg_brush,
                 lpszMenuName: std::ptr::null(),
@@ -127,6 +225,16 @@ mod imp {
                 std::ptr::null(),
             );
             apply_dark_titlebar(hwnd);
+            if !icon_handle.is_null() {
+                SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, icon_handle as isize);
+                SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, icon_handle as isize);
+            }
+
+            // Install thread-local WH_KEYBOARD hook for global Swarm shortcuts
+            let tid = GetCurrentThreadId();
+            let hook = SetWindowsHookExW(WH_KEYBOARD, Some(keyboard_hook_proc), std::ptr::null_mut(), tid);
+            KEY_HOOK.store(hook as isize, Ordering::SeqCst);
+
             let h = hwnd as isize;
             PARENT_HWND.store(h, Ordering::SeqCst);
             h
@@ -151,18 +259,25 @@ mod imp {
 
     pub fn layout_children(parent_hwnd: isize) {
         let (w, h) = client_size(parent_hwnd);
+        let ch = current_chrome_height();
         let chrome = CHROME_HWND.load(Ordering::SeqCst);
         if chrome != 0 {
             unsafe {
-                MoveWindow(chrome as HWND, 0, 0, w, CHROME_HEIGHT, 1);
+                MoveWindow(chrome as HWND, 0, 0, w, ch, 1);
             }
         }
         let active = ACTIVE_TAB_HWND.load(Ordering::SeqCst);
         if active != 0 {
             unsafe {
-                MoveWindow(active as HWND, 0, CHROME_HEIGHT, w, (h - CHROME_HEIGHT).max(1), 1);
+                MoveWindow(active as HWND, 0, ch, w, (h - ch).max(1), 1);
             }
         }
+    }
+
+    pub fn set_chrome_height(height: i32) {
+        CHROME_HEIGHT.store(height, Ordering::SeqCst);
+        let parent = PARENT_HWND.load(Ordering::SeqCst);
+        layout_children(parent);
     }
 
     pub fn set_chrome_hwnd(hwnd: isize) {
@@ -171,6 +286,14 @@ mod imp {
         layout_children(parent);
     }
 
+    pub fn focus_chrome() {
+        let chrome = CHROME_HWND.load(Ordering::SeqCst);
+        if chrome != 0 {
+            unsafe {
+                SetFocus(chrome as HWND);
+            }
+        }
+    }
 
     pub fn destroy_child_hwnd(hwnd: isize) {
         if hwnd != 0 {
@@ -197,8 +320,9 @@ mod imp {
         if hwnd != 0 {
             let parent = PARENT_HWND.load(Ordering::SeqCst);
             let (w, h) = client_size(parent);
+            let ch = current_chrome_height();
             unsafe {
-                MoveWindow(hwnd as HWND, 0, CHROME_HEIGHT, w, (h - CHROME_HEIGHT).max(1), 1);
+                MoveWindow(hwnd as HWND, 0, ch, w, (h - ch).max(1), 1);
                 ShowWindow(hwnd as HWND, SW_SHOW);
             }
         }
@@ -207,9 +331,11 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    pub fn create_main_window() -> isize { 0 }
+    pub fn create_main_window(_show_bookmarks_bar: bool) -> isize { 0 }
     pub fn client_size(_parent_hwnd: isize) -> (i32, i32) { (1340, 840) }
+    pub fn set_chrome_height(_height: i32) {}
     pub fn set_chrome_hwnd(_hwnd: isize) {}
+    pub fn focus_chrome() {}
     pub fn destroy_child_hwnd(_hwnd: isize) {}
     pub fn hide_hwnd(_hwnd: isize) {}
     pub fn show_active_tab(_hwnd: isize) {}

@@ -166,6 +166,7 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
       <button data-tab="shields">Shields</button>
       <button data-tab="bookmarks">Bookmarks</button>
       <button data-tab="history">History</button>
+      <button data-tab="downloads">Downloads</button>
       <button data-tab="settings">Settings</button>
       <button data-tab="updates">Updates</button>
     </nav>
@@ -234,6 +235,16 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
       </div>
     </section>
 
+    <section class="panel" id="tab-downloads">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <h3 style="margin:0">Downloads</h3>
+          <button class="btn ghost" id="openDlFolderBtn">Open folder</button>
+        </div>
+        <div id="dlList"></div>
+      </div>
+    </section>
+
     <section class="panel" id="tab-settings">
       <div class="card">
         <h3>Appearance &amp; Search</h3>
@@ -260,6 +271,8 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
           <div><strong>Home URL</strong><small>Use swarm://newtab for this dashboard</small></div>
           <input class="field" id="sHome" style="width:260px">
         </div>
+        <div class="row"><div><strong>Show Bookmarks Bar</strong><small>Toggle anytime with Ctrl+Shift+B</small></div><input type="checkbox" id="sBmBar"></div>
+        <div class="row"><div><strong>Restore tabs on startup</strong><small>Reopen your previous tabs when Swarm launches</small></div><input type="checkbox" id="sRestore"></div>
       </div>
       <div class="card">
         <h3>GPU &amp; Memory Optimization (applies on restart)</h3>
@@ -398,6 +411,27 @@ function renderBookmarks(items) {{
   }});
 }}
 
+
+function renderDownloads(items) {{
+  const el = document.getElementById('dlList');
+  if (!el) return;
+  el.innerHTML = '';
+  if (!items || !items.length) {{
+    el.innerHTML = '<div class="muted">No downloads yet.</div>'; return;
+  }}
+  items.forEach(d => {{
+    const row = document.createElement('div'); row.className = 'list-item';
+    const pct = d.complete ? 'Done' : (d.canceled ? 'Canceled' : (d.percent >= 0 ? `${{d.percent}}%` : 'Downloading...'));
+    const mb = (d.received_bytes / (1024 * 1024)).toFixed(1);
+    const info = document.createElement('div');
+    info.style.flex = '1';
+    info.innerHTML = `<div style="font-weight:600"></div><div class="muted">${{mb}} MB &middot; ${{pct}}</div>`;
+    info.firstChild.textContent = d.filename || d.url;
+    row.appendChild(info);
+    el.appendChild(row);
+  }});
+}}
+
 function renderHistory(items) {{
   const el = document.getElementById('histList');
   el.innerHTML = '';
@@ -410,7 +444,13 @@ function renderHistory(items) {{
     const del = document.createElement('button'); del.className = 'btn ghost'; del.textContent = '×';
     del.onclick = async () => {{
       await api('POST', '/api/history/delete', {{ id: h.id }});
-      loadState();
+      
+const openDlBtn = document.getElementById('openDlFolderBtn');
+if (openDlBtn) {{
+  openDlBtn.onclick = () => api('POST', '/api/downloads/open_folder', {{}}).then(() => toast('Opened Downloads folder'));
+}}
+
+loadState();
 (function() {{
   const h = (location.hash || '').replace('#', '').toLowerCase();
   if (h) {{
@@ -470,12 +510,15 @@ async function loadState() {{
     renderTiles(state.tiles);
     renderBookmarks(state.bookmarks);
     renderHistory(state.history);
+    renderDownloads(state.downloads);
     renderWhitelist(s.adblock_whitelist);
     renderUpdate(state.update_info, state.update_status);
 
     document.getElementById('sTheme').value = s.theme;
     document.getElementById('sSearch').value = s.search_engine;
     document.getElementById('sHome').value = s.home_url;
+    document.getElementById('sBmBar').checked = !!s.show_bookmarks_bar;
+    document.getElementById('sRestore').checked = !!s.restore_session;
     document.getElementById('sGpu').value = s.gpu_backend;
     document.getElementById('sProc').value = s.renderer_process_limit;
     document.getElementById('sHeap').value = s.js_heap_limit_mb;
@@ -539,6 +582,8 @@ document.getElementById('saveSettingsBtn').onclick = async () => {{
     theme: document.getElementById('sTheme').value,
     search_engine: document.getElementById('sSearch').value,
     home_url: document.getElementById('sHome').value.trim(),
+    show_bookmarks_bar: document.getElementById('sBmBar').checked,
+    restore_session: document.getElementById('sRestore').checked,
     gpu_backend: document.getElementById('sGpu').value,
     renderer_process_limit: Number(document.getElementById('sProc').value),
     js_heap_limit_mb: Number(document.getElementById('sHeap').value),
