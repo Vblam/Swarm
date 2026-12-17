@@ -35,7 +35,27 @@ use cef::{
     WrapResourceRequestHandler,
 };
 use settings::{data_dir, load_settings, BrowserSettings};
+use std::io::Write;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+
+fn log_startup(msg: &str) {
+    let path = data_dir().join("cef_startup.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "{msg}");
+    }
+}
+
+fn exe_dir() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
 
 /// Maps CEF's native resource type enum to EasyList / adblock-rust request type strings.
 fn map_resource_type(rt: cef::ResourceType) -> &'static str {
@@ -67,9 +87,7 @@ struct SharedBlocker {
     adblock: Arc<Mutex<AdblockEngine>>,
 }
 
-// Safety: AdblockEngine is only ever accessed through the Mutex inside SharedBlocker.
-// Wait — adblock::Engine uses Rc internally only inside our AdblockEngine wrapper;
-// for CEF v0.2.0 we build a Send-safe adblock engine check directly on the IO thread.
+// Safety: AdblockEngine is only ever accessed while holding the Mutex lock.
 unsafe impl Send for SharedBlocker {}
 unsafe impl Sync for SharedBlocker {}
 
@@ -210,6 +228,7 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
+            log_startup("CEF context initialized — creating main browser window");
             let window_info = WindowInfo {
                 runtime_style: RuntimeStyle::ALLOY,
                 ..Default::default()
@@ -241,11 +260,17 @@ wrap_app! {
     impl App {
         fn on_before_command_line_processing(
             &self,
-            _process_type: Option<&CefString>,
+            process_type: Option<&CefString>,
             command_line: Option<&mut CommandLine>,
         ) {
-            if let Some(cmd) = command_line {
-                cef_flags::apply_optimized_flags(cmd, &self.settings);
+            // Apply global optimization flags on the main browser process
+            let is_main = process_type
+                .map(|p| p.to_string().is_empty())
+                .unwrap_or(true);
+            if is_main {
+                if let Some(cmd) = command_line {
+                    cef_flags::apply_optimized_flags(cmd, &self.settings);
+                }
             }
         }
 
@@ -280,20 +305,39 @@ fn main() {
 
     let mut app = SwarmApp::new(user_settings, start_url, blocker);
 
-    // Handle Chromium helper subprocesses (renderer / GPU / utility) — they run as swarm.exe!
+    // Handle Chromium helper subprocesses (renderer / GPU / utility) — all run as swarm.exe
     let ret = execute_process(Some(main_args), Some(&mut app), std::ptr::null_mut());
     if ret >= 0 {
         std::process::exit(ret);
     }
 
-    let profile_dir = data_dir().join("cef_profile");
-    let _ = std::fs::create_dir_all(&profile_dir);
-    let profile_str = profile_dir.to_string_lossy().to_string();
+    let base_dir = exe_dir();
+    let locales_dir = base_dir.join("locales");
+    let root_profile = data_dir().join("cef_profile");
+    let default_cache = root_profile.join("Default");
+    let _ = std::fs::create_dir_all(&default_cache);
+    let cef_log = data_dir().join("cef_debug.log");
+
+    log_startup(&format!(
+        "=== Swarm v0.2.1 starting | exe_dir={} | has_libcef={} | has_locales={} ===",
+        base_dir.display(),
+        base_dir.join("libcef.dll").exists(),
+        locales_dir.exists()
+    ));
+
+    let root_str = root_profile.to_string_lossy().to_string();
+    let cache_str = default_cache.to_string_lossy().to_string();
+    let res_str = base_dir.to_string_lossy().to_string();
+    let loc_str = locales_dir.to_string_lossy().to_string();
+    let log_str = cef_log.to_string_lossy().to_string();
 
     let cef_settings = CefSettings {
         no_sandbox: 1,
-        root_cache_path: CefString::from(profile_str.as_str()),
-        cache_path: CefString::from(profile_str.as_str()),
+        root_cache_path: CefString::from(root_str.as_str()),
+        cache_path: CefString::from(cache_str.as_str()),
+        resources_dir_path: CefString::from(res_str.as_str()),
+        locales_dir_path: CefString::from(loc_str.as_str()),
+        log_file: CefString::from(log_str.as_str()),
         persist_session_cookies: 1,
         ..Default::default()
     };
@@ -305,10 +349,12 @@ fn main() {
         std::ptr::null_mut(),
     );
     if ok != 1 {
-        eprintln!("Swarm CEF failed to initialize (result = {ok})");
+        log_startup(&format!("ERROR: CEF initialize() failed with code {ok}"));
         std::process::exit(1);
     }
 
+    log_startup("CEF initialize() succeeded — entering message loop");
     run_message_loop();
     shutdown();
+    log_startup("Swarm shut down cleanly");
 }

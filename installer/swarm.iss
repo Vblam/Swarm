@@ -2,7 +2,7 @@
 ; Default install location: C:\Program Files\Swarm
 
 #define MyAppName "Swarm"
-#define MyAppVersion "0.2.0"
+#define MyAppVersion "0.2.1"
 #define MyAppPublisher "Swarm Browser"
 #define MyAppExeName "swarm.exe"
 
@@ -38,12 +38,14 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\target\release\libcef.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\target\release\icudtl.dat"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\release\*.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\target\release\*.pak"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\target\release\*.pak"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\release\*.bin"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\target\release\*.dat"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\target\release\*.json"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "..\target\release\locales\*"; DestDir: "{app}\locales"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "..\target\release\locales\*"; DestDir: "{app}\locales"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\assets\swarm.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
