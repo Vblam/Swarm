@@ -1251,7 +1251,7 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            log_startup("CEF context initialized — creating Swarm v0.3.9 multi-tab host");
+            log_startup("CEF context initialized — creating Swarm v0.4.1 multi-tab host");
             let (show_bm, restore_sess, port, token) = self
                 .rt
                 .app_state
@@ -1390,7 +1390,7 @@ fn main() {
         std::process::exit(ret);
     }
 
-    log_startup("v0.3.9 main() browser process entered — initializing Swarm");
+    log_startup("v0.4.1 main() browser process entered — initializing Swarm");
 
     let user_settings = load_settings();
     let auto_check_updates = user_settings.auto_check_updates;
@@ -1508,7 +1508,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.3.9 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.4.1 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 fn theme_accent(theme: &str) -> (&'static str, &'static str) {
     match theme {
+        "juicer" => ("#9146ff", "#a855f7"),
         "crimson" => ("#f43f5e", "#fb7185"),
         "emerald" => ("#10b981", "#34d399"),
         "amber" => ("#f59e0b", "#fbbf24"),
@@ -13,10 +14,10 @@ fn theme_accent(theme: &str) -> (&'static str, &'static str) {
 }
 
 fn bg_color(theme: &str) -> &'static str {
-    if theme == "oled" {
-        "#000000"
-    } else {
-        "#0b0e14"
+    match theme {
+        "oled" => "#000000",
+        "juicer" => "#07060d",
+        _ => "#0b0e14",
     }
 }
 
@@ -59,7 +60,10 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   html, body {{
     min-height: 100%;
-    background: radial-gradient(circle at 50% 0%, rgba(99,102,241,0.16), transparent 45%), var(--bg);
+    background:
+      radial-gradient(circle at 22% 0%, rgba(145,70,255,0.26), transparent 44%),
+      radial-gradient(circle at 78% 6%, rgba(83,252,24,0.11), transparent 38%),
+      var(--bg);
     color: var(--text);
     font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
   }}
@@ -156,11 +160,52 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
     opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 99;
   }}
   .toast.show {{ opacity: 1; }}
+  .brand-avatar {{
+    width: 24px; height: 24px; border-radius: 50%; object-fit: cover;
+    border: 1.5px solid #9146ff; box-shadow: 0 0 10px rgba(145,70,255,0.55);
+  }}
+  .juicer-tag {{
+    font-size: 10px; font-weight: 800; letter-spacing: 0.9px; text-transform: uppercase;
+    padding: 2px 7px; border-radius: 999px;
+    background: linear-gradient(90deg, rgba(145,70,255,0.32), rgba(83,252,24,0.2));
+    border: 1px solid rgba(83,252,24,0.45); color: #d9f99d;
+  }}
+  .hero-badge {{
+    display: flex; align-items: center; gap: 14px;
+  }}
+  .hero-avatar {{
+    width: 62px; height: 62px; border-radius: 50%; object-fit: cover;
+    border: 2px solid #9146ff;
+    box-shadow: 0 0 24px rgba(145,70,255,0.55), 0 0 8px rgba(83,252,24,0.35);
+  }}
+  .xqc-quote {{
+    font-size: 12.5px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase;
+    color: #c4b5fd; background: rgba(145,70,255,0.12);
+    border: 1px solid rgba(145,70,255,0.28); padding: 5px 14px; border-radius: 999px;
+    cursor: pointer; transition: transform .12s, border-color .15s;
+  }}
+  .xqc-quote:hover {{ border-color: #53fc18; color: #ecfccb; transform: translateY(-1px); }}
+  .xqc-hub {{
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+    width: 100%; max-width: 720px;
+  }}
+  .xqc-pill {{
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 7px 13px; border-radius: 999px; text-decoration: none;
+    font-size: 12px; font-weight: 700; color: #f5f3ff;
+    background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.1);
+    transition: transform .12s, border-color .15s, background .15s;
+  }}
+  .xqc-pill:hover {{ transform: translateY(-1px); background: rgba(145,70,255,0.18); border-color: #9146ff; }}
+  .xqc-pill.twitch:hover {{ border-color: #9146ff; box-shadow: 0 0 14px rgba(145,70,255,0.3); }}
+  .xqc-pill.kick:hover {{ border-color: #53fc18; background: rgba(83,252,24,0.12); box-shadow: 0 0 14px rgba(83,252,24,0.25); }}
+  .xqc-pill.yt:hover {{ border-color: #ef4444; background: rgba(239,68,68,0.14); }}
+  .pill-dot {{ width: 7px; height: 7px; border-radius: 50%; }}
 </style>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="brand-dot"></span>Swarm <span class="muted" id="verLabel">v0.2.5</span></div>
+    <div class="brand"><img class="brand-avatar" src="http://127.0.0.1:{port}/assets/logo.png?token={token}" alt="xQc">Swarm <span class="juicer-tag">JUICER</span> <span class="muted" id="verLabel">v0.4.1</span></div>
     <nav class="nav" id="nav">
       <button data-tab="home" class="active">Home</button>
       <button data-tab="shields">Shields</button>
@@ -181,11 +226,23 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
   <div class="wrap">
     <section class="panel active" id="tab-home">
       <div class="hero">
-        <div class="clock" id="clock">--:--</div>
+        <div class="hero-badge">
+          <img class="hero-avatar" src="http://127.0.0.1:{port}/assets/logo.png?token={token}" alt="xQc">
+          <div class="clock" id="clock">--:--</div>
+        </div>
+        <div class="xqc-quote" id="xqcQuote" title="Click for another Juicer line">I ENJOYED MY STAY · xqcL</div>
         <form class="search" id="searchForm">
-          <input id="q" type="text" placeholder="Search or enter a URL..." autofocus autocomplete="off">
-          <button class="btn" type="submit">Go</button>
+          <input id="q" type="text" placeholder="Search the web, chat... or enter a URL" autofocus autocomplete="off">
+          <button class="btn" type="submit">Go Agane</button>
         </form>
+        <div class="xqc-hub">
+          <a class="xqc-pill twitch" href="https://www.twitch.tv/xqc"><span class="pill-dot" style="background:#9146ff"></span>xQc Twitch</a>
+          <a class="xqc-pill kick" href="https://kick.com/xqc"><span class="pill-dot" style="background:#53fc18"></span>xQc Kick</a>
+          <a class="xqc-pill yt" href="https://www.youtube.com/@xQcOW"><span class="pill-dot" style="background:#ef4444"></span>xQc YouTube</a>
+          <a class="xqc-pill yt" href="https://www.youtube.com/@xQcClips"><span class="pill-dot" style="background:#f97316"></span>xQc Clips</a>
+          <a class="xqc-pill" href="https://www.reddit.com/r/xqcow/"><span class="pill-dot" style="background:#ff4500"></span>r/xqcow</a>
+          <a class="xqc-pill" href="https://x.com/xQc"><span class="pill-dot" style="background:#e5e7eb"></span>@xQc</a>
+        </div>
         <div class="tiles" id="tilesGrid"></div>
         <div class="inline">
           <input class="field" id="tileTitle" placeholder="Tile name">
@@ -251,6 +308,7 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
         <div class="row">
           <div><strong>Theme</strong><small>Applies to Swarm Control Center</small></div>
           <select class="field" id="sTheme">
+            <option value="juicer">Juicer (xQc)</option>
             <option value="indigo">Indigo</option>
             <option value="crimson">Crimson</option>
             <option value="emerald">Emerald</option>
@@ -345,9 +403,9 @@ function toast(msg) {{
 }}
 
 async function api(method, path, body) {{
-  const opts = {{ method, headers: {{ 'Content-Type': 'application/json' }} }};
+  const opts = {{ method, cache: 'no-store', headers: {{ 'Content-Type': 'application/json' }} }};
   if (body) opts.body = JSON.stringify(body);
-  const res = await fetch(`${{API}}${{path}}?token=${{encodeURIComponent(TOKEN)}}`, opts);
+  const res = await fetch(`${{API}}${{path}}?token=${{encodeURIComponent(TOKEN)}}&_t=${{Date.now()}}`, opts);
   return res.json();
 }}
 
@@ -657,13 +715,45 @@ if (openDlBtn) {{
   }}
 }})();
 
+const XQC_QUOTES = [
+  'I ENJOYED MY STAY · xqcL',
+  'GO AGANE · RTX GPU MODE',
+  'CHAT IS THIS REAL?',
+  'DÜD ACTUALLY FAST',
+  'NO ADS, PURE JUICE',
+  'SKIPPING ADS LIKE A WARLORD',
+  'SIX CONSOLES · ZERO LAG'
+];
+let xqcQIdx = Math.floor(Math.random() * XQC_QUOTES.length);
+const xqcQEl = document.getElementById('xqcQuote');
+if (xqcQEl) {{
+  xqcQEl.textContent = XQC_QUOTES[xqcQIdx];
+  xqcQEl.onclick = () => {{
+    xqcQIdx = (xqcQIdx + 1) % XQC_QUOTES.length;
+    xqcQEl.textContent = XQC_QUOTES[xqcQIdx];
+  }};
+}}
+
+let lastDlSig = '';
+async function refreshDownloadsLive() {{
+  try {{
+    const s = await api('GET', '/api/state');
+    const dls = s.downloads || [];
+    const sig = JSON.stringify(dls);
+    if (sig !== lastDlSig) {{
+      lastDlSig = sig;
+      renderDownloads(dls);
+    }}
+  }} catch (_) {{}}
+}}
+
 loadState();
 setInterval(() => {{
   const dlPanel = document.getElementById('tab-downloads');
   if (dlPanel && dlPanel.classList.contains('active')) {{
-    loadState();
+    refreshDownloadsLive();
   }}
-}}, 1200);
+}}, 400);
 </script>
 </body>
 </html>

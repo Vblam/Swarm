@@ -23,7 +23,8 @@ pub struct BrowserSettings {
     pub enable_cookie_dismisser: bool,
     pub strip_tracking_params: bool,
     pub compact_ui: bool,
-    pub theme: String,                // "indigo", "crimson", "emerald", "amber", "oled"
+    pub theme: String,                // "juicer", "indigo", "crimson", "emerald", "amber", "oled"
+    pub theme_migrated_juicer: bool,
     pub search_engine: String,        // "duckduckgo", "google", "brave", "startpage"
     pub home_url: String,
     pub download_dir: String,
@@ -62,7 +63,8 @@ impl Default for BrowserSettings {
             enable_cookie_dismisser: true,
             strip_tracking_params: true,
             compact_ui: false,
-            theme: "indigo".to_string(),
+            theme: "juicer".to_string(),
+            theme_migrated_juicer: true,
             search_engine: "duckduckgo".to_string(),
             home_url: "swarm://newtab".to_string(),
             download_dir: dl_dir,
@@ -98,7 +100,12 @@ pub fn settings_path() -> PathBuf {
 pub fn load_settings() -> BrowserSettings {
     let path = settings_path();
     if let Ok(raw) = fs::read_to_string(&path) {
-        if let Ok(parsed) = serde_json::from_str::<BrowserSettings>(&raw) {
+        if let Ok(mut parsed) = serde_json::from_str::<BrowserSettings>(&raw) {
+            if !parsed.theme_migrated_juicer {
+                parsed.theme = "juicer".to_string();
+                parsed.theme_migrated_juicer = true;
+                let _ = save_settings(&parsed);
+            }
             return parsed;
         }
     }

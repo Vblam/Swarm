@@ -163,7 +163,7 @@ fn send_html(stream: &mut TcpStream, body: &str) {
 
 fn send_response(stream: &mut TcpStream, status: &str, body: &str) {
     let resp = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store, no-cache, must-revalidate\r\nPragma: no-cache\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     let _ = stream.write_all(resp.as_bytes());
@@ -215,6 +215,18 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, String)>
     Some((method, target, body))
 }
 
+const SWARM_LOGO_PNG: &[u8] = include_bytes!("../assets/swarm_logo.png");
+
+fn send_png(stream: &mut TcpStream, bytes: &[u8]) {
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nCache-Control: public, max-age=86400\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+        bytes.len()
+    );
+    let _ = stream.write_all(header.as_bytes());
+    let _ = stream.write_all(bytes);
+    let _ = stream.flush();
+}
+
 fn handle_client(mut stream: TcpStream, state: SharedAppState) {
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(3)));
     let Some((method, target, body)) = read_http_request(&mut stream) else {
@@ -240,6 +252,11 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
     let json_body: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
 
     match (method.as_str(), path) {
+        ("GET", "/assets/logo.png") => {
+            send_png(&mut stream, SWARM_LOGO_PNG);
+            return;
+        }
+
         ("GET", "/chrome") => {
             if let Ok(st) = state.lock() {
                 let html = chrome_ui::render_chrome_html(st.port, &st.token);

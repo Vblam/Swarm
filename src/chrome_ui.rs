@@ -10,15 +10,44 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
 <title>Swarm Chrome</title>
 <style>
   :root {{
-    --bg: #0b0e14;
-    --bar: #111622;
-    --tab: rgba(255,255,255,0.04);
-    --border: rgba(255,255,255,0.09);
-    --text: #f3f4f6;
-    --muted: #9ca3af;
-    --accent: #6366f1;
-    --ok: #22c55e;
+    --bg: #07060d;
+    --bar: #100d1d;
+    --tab: rgba(145,70,255,0.07);
+    --border: rgba(145,70,255,0.22);
+    --text: #f5f3ff;
+    --muted: #a8a2c2;
+    --accent: #9146ff;
+    --kick: #53fc18;
+    --ok: #53fc18;
     --bad: #ef4444;
+  }}
+  body.theme-juicer .tab.active {{
+    background: linear-gradient(180deg, rgba(145,70,255,0.22), var(--bar) 85%);
+    border-color: rgba(145,70,255,0.45);
+    box-shadow: inset 0 2px 0 var(--kick);
+  }}
+  body.theme-juicer .tab.active .tab-dot {{
+    background: var(--kick);
+    box-shadow: 0 0 9px var(--kick);
+  }}
+  body.theme-juicer .load-bar {{
+    background: linear-gradient(90deg, transparent, #9146ff, #c084fc, #53fc18, transparent);
+  }}
+  body.theme-juicer .btn.shield-on {{
+    border-color: rgba(83,252,24,0.55);
+    color: #b7ff9a;
+    background: rgba(83,252,24,0.09);
+  }}
+  body.theme-juicer .dl-bar-fill {{
+    background: linear-gradient(90deg, #9146ff, #53fc18);
+  }}
+  body.theme-juicer .addr-input:focus {{
+    border-color: #9146ff;
+    box-shadow: 0 0 0 2px rgba(145,70,255,0.25);
+  }}
+  .home-avatar {{
+    width: 18px; height: 18px; border-radius: 50%; object-fit: cover;
+    border: 1px solid rgba(145,70,255,0.65);
   }}
   * {{ box-sizing: border-box; margin: 0; padding: 0; user-select: none; }}
   html, body {{
@@ -196,9 +225,9 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
     <button class="btn" id="backBtn" title="Back (Alt+Left)">←</button>
     <button class="btn" id="fwdBtn" title="Forward (Alt+Right)">→</button>
     <button class="btn" id="reloadBtn" title="Reload (Ctrl+R)">↻</button>
-    <button class="btn" id="homeBtn" title="Swarm Home">⌂</button>
+    <button class="btn" id="homeBtn" title="Swarm Juicer Home (xqcL)"><img class="home-avatar" src="http://127.0.0.1:{port}/assets/logo.png?token={token}" alt="xQc"></button>
     <form class="addr-form" id="addrForm">
-      <input class="addr-input" id="addrInput" type="text" placeholder="Search or type a URL..." autocomplete="off" spellcheck="false">
+      <input class="addr-input" id="addrInput" type="text" placeholder="Search the web, chat... or enter a URL" autocomplete="off" spellcheck="false">
     </form>
     <button class="btn" id="pipBtn" title="Picture-in-Picture (Alt+P)">⧉</button>
     <button class="btn" id="volBtn" title="Volume Booster (0-300%)">🔊</button>
@@ -237,6 +266,7 @@ let lastDlDoneCount = -1;
 let dlDoneTimer = null;
 
 const THEME_ACCENTS = {{
+  juicer: '#9146ff',
   indigo: '#6366f1',
   crimson: '#f43f5e',
   emerald: '#10b981',
@@ -245,9 +275,9 @@ const THEME_ACCENTS = {{
 }};
 
 async function api(method, path, body) {{
-  const opts = {{ method, headers: {{ 'Content-Type': 'application/json' }} }};
+  const opts = {{ method, cache: 'no-store', headers: {{ 'Content-Type': 'application/json' }} }};
   if (body) opts.body = JSON.stringify(body);
-  const res = await fetch(`${{API}}${{path}}?token=${{encodeURIComponent(TOKEN)}}`, opts);
+  const res = await fetch(`${{API}}${{path}}?token=${{encodeURIComponent(TOKEN)}}&_t=${{Date.now()}}`, opts);
   return res.json();
 }}
 
@@ -304,8 +334,20 @@ function renderTabs(data) {{
   activeTabId = data.active_id || 0;
   const tabs = data.tabs || [];
 
-  if (data.theme && THEME_ACCENTS[data.theme]) {{
-    document.documentElement.style.setProperty('--accent', THEME_ACCENTS[data.theme]);
+  const th = data.theme || 'juicer';
+  document.body.classList.toggle('theme-juicer', th === 'juicer');
+  if (THEME_ACCENTS[th]) {{
+    document.documentElement.style.setProperty('--accent', THEME_ACCENTS[th]);
+  }}
+  if (th === 'juicer') {{
+    document.documentElement.style.setProperty('--bg', '#07060d');
+    document.documentElement.style.setProperty('--bar', '#100d1d');
+  }} else if (th === 'oled') {{
+    document.documentElement.style.setProperty('--bg', '#000000');
+    document.documentElement.style.setProperty('--bar', '#09090b');
+  }} else {{
+    document.documentElement.style.setProperty('--bg', '#0b0e14');
+    document.documentElement.style.setProperty('--bar', '#111622');
   }}
 
   const sig = JSON.stringify([activeTabId, tabs.map(t => [t.id, t.title, t.url, t.muted, !!t.has_audio])]);
