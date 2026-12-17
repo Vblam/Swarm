@@ -12,30 +12,22 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     let proc_limit = settings.renderer_process_limit.clamp(2, 8);
     let js_heap = settings.js_heap_limit_mb.clamp(256, 2048);
 
-    // True GPU-first compositing, D3D11 hardware video decode & zero CPU SwiftShader fallback
-    cmd.append_switch(Some(&CefString::from("enable-gpu")));
-    cmd.append_switch(Some(&CefString::from("enable-gpu-compositing")));
-    cmd.append_switch(Some(&CefString::from("enable-gpu-rasterization")));
-    cmd.append_switch(Some(&CefString::from("enable-oop-rasterization")));
-    cmd.append_switch(Some(&CefString::from("enable-zero-copy")));
+    // Clean Windows D3D11 hardware GPU acceleration & video decode
     cmd.append_switch(Some(&CefString::from("ignore-gpu-blocklist")));
+    cmd.append_switch(Some(&CefString::from("enable-gpu-rasterization")));
     cmd.append_switch(Some(&CefString::from("enable-accelerated-2d-canvas")));
-    cmd.append_switch(Some(&CefString::from("disable-software-rasterizer")));
-    cmd.append_switch(Some(&CefString::from("force_high_performance_gpu")));
-    cmd.append_switch_with_value(Some(&CefString::from("use-gl")), Some(&CefString::from("angle")));
     cmd.append_switch_with_value(Some(&CefString::from("use-angle")), Some(&CefString::from(angle)));
 
     if settings.hardware_video_decode {
         cmd.append_switch(Some(&CefString::from("enable-accelerated-video-decode")));
-        cmd.append_switch(Some(&CefString::from("enable-hardware-overlays")));
         cmd.append_switch_with_value(
             Some(&CefString::from("enable-features")),
-            Some(&CefString::from("D3D11VideoDecoder,MediaFoundationD3D11VideoCapture,PlatformHEVCDecoderSupport,CanvasOopRasterization,DirectCompositionUseNV12DecodeSwapChain,HighEfficiencyModeAvailable")),
+            Some(&CefString::from("D3D11VideoDecoder,PlatformHEVCDecoderSupport,HighEfficiencyModeAvailable")),
         );
     } else {
         cmd.append_switch_with_value(
             Some(&CefString::from("enable-features")),
-            Some(&CefString::from("CanvasOopRasterization,HighEfficiencyModeAvailable")),
+            Some(&CefString::from("HighEfficiencyModeAvailable")),
         );
     }
 

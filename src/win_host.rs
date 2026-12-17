@@ -38,10 +38,11 @@ mod imp {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect,
         GetWindowLongW, GetWindowRect, LoadCursorW, LoadImageW, MoveWindow, RegisterClassW,
-        SendMessageW, SetWindowLongW, SetWindowPos, SetWindowsHookExW, ShowWindow, CW_USEDEFAULT,
+        SendMessageW, SetForegroundWindow, SetWindowLongW, SetWindowPos, SetWindowsHookExW,
+        ShowWindow, CW_USEDEFAULT,
         GWL_STYLE, HHOOK, ICON_BIG, ICON_SMALL, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE,
         LR_LOADFROMFILE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER,
-        SW_HIDE, SW_SHOW,
+        SW_HIDE, SW_RESTORE, SW_SHOW,
         WH_KEYBOARD, WM_DESTROY, WM_SETICON, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN,
         WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
@@ -409,6 +410,16 @@ mod imp {
         set_fullscreen(entering, entering);
     }
 
+    pub fn bring_to_front() {
+        let parent = PARENT_HWND.load(Ordering::SeqCst);
+        if parent != 0 {
+            unsafe {
+                ShowWindow(parent as HWND, SW_RESTORE);
+                SetForegroundWindow(parent as HWND);
+            }
+        }
+    }
+
     pub fn focus_chrome() {
         let chrome = CHROME_HWND.load(Ordering::SeqCst);
         if chrome != 0 {
@@ -461,6 +472,7 @@ mod imp {
     pub fn set_chrome_hwnd(_hwnd: isize) {}
     pub fn set_fullscreen(_entering: bool, _hide_chrome: bool) {}
     pub fn toggle_fullscreen() {}
+    pub fn bring_to_front() {}
     pub fn focus_chrome() {}
     pub fn destroy_child_hwnd(_hwnd: isize) {}
     pub fn hide_hwnd(_hwnd: isize) {}

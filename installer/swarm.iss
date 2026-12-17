@@ -2,7 +2,7 @@
 ; Default install location: C:\Program Files\Swarm
 
 #define MyAppName "Swarm"
-#define MyAppVersion "0.3.3"
+#define MyAppVersion "0.3.5"
 #define MyAppPublisher "Swarm Browser"
 #define MyAppExeName "swarm.exe"
 
@@ -76,7 +76,7 @@ Root: HKLM; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueN
 Root: HKLM; Subkey: "Software\Classes\SwarmHTML"; ValueType: string; ValueName: ""; ValueData: "Swarm HTML Document"; Flags: uninsdeletekey
 Root: HKLM; Subkey: "Software\Classes\SwarmHTML"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKLM; Subkey: "Software\Classes\SwarmHTML\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"
-Root: HKLM; Subkey: "Software\Classes\SwarmHTML\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
+Root: HKLM; Subkey: "Software\Classes\SwarmHTML\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" --swarm-url=""%1"""
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runasoriginaluser

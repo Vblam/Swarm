@@ -27,6 +27,7 @@ pub struct TabSummary {
     pub can_go_back: bool,
     pub can_go_forward: bool,
     pub muted: bool,
+    pub has_audio: bool,
     pub volume: u32,
     #[serde(skip)]
     pub hwnd: Option<isize>,
@@ -475,6 +476,11 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
 
         ("POST", "/api/tabs/dark_mode") => {
             dispatch_ui(&state, UiCommand::ToggleForceDark);
+            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+        }
+
+        ("POST", "/api/window/focus") => {
+            win_host::bring_to_front();
             send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
         }
 

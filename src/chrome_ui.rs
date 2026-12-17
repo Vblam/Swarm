@@ -287,7 +287,7 @@ function renderTabs(data) {{
     document.documentElement.style.setProperty('--accent', THEME_ACCENTS[data.theme]);
   }}
 
-  const sig = JSON.stringify([activeTabId, tabs.map(t => [t.id, t.title, t.url, t.muted])]);
+  const sig = JSON.stringify([activeTabId, tabs.map(t => [t.id, t.title, t.url, t.muted, !!t.has_audio])]);
   if (sig !== lastTabsSig) {{
     lastTabsSig = sig;
     const row = document.getElementById('tabsRow');
@@ -326,14 +326,19 @@ function renderTabs(data) {{
       title.className = 'tab-title';
       title.textContent = t.title || 'New Tab';
 
-      const mute = document.createElement('button');
-      mute.className = 'tab-mini' + (t.muted ? ' muted' : '');
-      mute.textContent = t.muted ? '🔇' : '🔊';
-      mute.title = t.muted ? 'Unmute tab' : 'Mute tab';
-      mute.onclick = (e) => {{
-        e.stopPropagation();
-        api('POST', '/api/tabs/mute', {{ id: t.id }}).then(refresh);
-      }};
+      el.append(title);
+
+      if (t.has_audio || t.muted) {{
+        const mute = document.createElement('button');
+        mute.className = 'tab-mini' + (t.muted ? ' muted' : '');
+        mute.textContent = t.muted ? '🔇' : '🔊';
+        mute.title = t.muted ? 'Unmute tab' : 'Mute tab';
+        mute.onclick = (e) => {{
+          e.stopPropagation();
+          api('POST', '/api/tabs/mute', {{ id: t.id }}).then(refresh);
+        }};
+        el.append(mute);
+      }}
 
       const close = document.createElement('button');
       close.className = 'tab-mini close';
@@ -344,7 +349,7 @@ function renderTabs(data) {{
         api('POST', '/api/tabs/close', {{ id: t.id }}).then(refresh);
       }};
 
-      el.append(title, mute, close);
+      el.append(close);
       row.insertBefore(el, newBtn);
     }});
   }}

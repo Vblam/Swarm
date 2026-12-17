@@ -117,9 +117,13 @@ fn is_auth_host(url: &str) -> bool {
         || lower.contains("appleid.apple.com")
         || lower.contains("login.live.com")
         || lower.contains("x.com/i/flow")
+        || lower.contains("x.com/login")
+        || lower.contains("x.com/i/api")
         || lower.contains("twitter.com/i/flow")
+        || lower.contains("twitter.com/login")
         || lower.contains("api.x.com")
         || lower.contains("api.twitter.com")
+        || lower.contains("twimg.com")
         || lower.contains("arkoselabs.com")
         || lower.contains("funcaptcha.com")
         || lower.contains("challenges.cloudflare.com")
@@ -227,6 +231,7 @@ fn spawn_tab_on_ui(rt: &SharedRuntime, url_opt: Option<String>, activate: bool) 
             can_go_back: false,
             can_go_forward: false,
             muted: false,
+            has_audio: false,
             volume: 100,
             hwnd: None,
         });
@@ -647,6 +652,10 @@ wrap_resource_request_handler! {
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| url.clone());
 
+            if is_auth_host(&source_url) {
+                return ReturnValue::CONTINUE;
+            }
+
             let rt_str = map_resource_type(req_type);
             if let Ok(engine) = self.rt.adblock.lock() {
                 if engine.is_enabled()
@@ -764,17 +773,23 @@ wrap_display_handler! {
                 return;
             }
             let Some(t) = title else { return };
-            let text = t.to_string();
-            if text.is_empty() {
+            let raw_text = t.to_string();
+            if raw_text.is_empty() {
                 return;
             }
+            let audio_mark = "\u{200B}\u{200C}";
+            let is_playing = raw_text.starts_with(audio_mark);
+            let text = raw_text.trim_start_matches(audio_mark).to_string();
             if let Ok(mut st) = self.rt.app_state.lock() {
                 if let Some(tab) = st.tabs.iter_mut().find(|tab| tab.id == self.tab_id) {
-                    tab.title = if text == "Swarm" && tab.url.starts_with("http://127.0.0.1:") {
-                        "New Tab".to_string()
-                    } else {
-                        text
-                    };
+                    tab.has_audio = is_playing;
+                    if !text.is_empty() {
+                        tab.title = if text == "Swarm" && tab.url.starts_with("http://127.0.0.1:") {
+                            "New Tab".to_string()
+                        } else {
+                            text
+                        };
+                    }
                 }
             }
         }
@@ -797,6 +812,9 @@ wrap_display_handler! {
             let url_str = u.to_string();
             if let Ok(mut st) = self.rt.app_state.lock() {
                 if let Some(tab) = st.tabs.iter_mut().find(|tab| tab.id == self.tab_id) {
+                    if tab.url != url_str {
+                        tab.has_audio = false;
+                    }
                     tab.url = url_str;
                 }
             }
@@ -867,6 +885,11 @@ wrap_load_handler! {
                 .lock()
                 .map(|st| st.settings.clone())
                 .unwrap_or_default();
+            if settings.hardware_video_decode && url.contains("youtube.com") {
+                let hw_cs = CefString::from(privacy::HW_VIDEO_CODEC_SCRIPT);
+                let hw_url = CefString::from("swarm://hw_video_codec.js");
+                frame.execute_java_script(Some(&hw_cs), Some(&hw_url), 0);
+            }
             if settings.enable_adblock {
                 let is_wl = self
                     .rt
@@ -967,11 +990,16 @@ wrap_load_handler! {
                     }
                 }
             }
-            if (url.starts_with("http://") || url.starts_with("https://")) && !url.starts_with("http://127.0.0.1:") && !is_auth_host(&url) {
-                let ctx_script = privacy::custom_context_menu_script(&settings.search_engine);
-                let ctx_cs = CefString::from(ctx_script.as_str());
-                let ctx_url = CefString::from("swarm://ctx_menu.js");
-                frame.execute_java_script(Some(&ctx_cs), Some(&ctx_url), 0);
+            if (url.starts_with("http://") || url.starts_with("https://")) && !url.starts_with("http://127.0.0.1:") {
+                let aud_cs = CefString::from(privacy::AUDIO_DETECT_SCRIPT);
+                let aud_url = CefString::from("swarm://audio_detect.js");
+                frame.execute_java_script(Some(&aud_cs), Some(&aud_url), 0);
+                if !is_auth_host(&url) {
+                    let ctx_script = privacy::custom_context_menu_script(&settings.search_engine);
+                    let ctx_cs = CefString::from(ctx_script.as_str());
+                    let ctx_url = CefString::from("swarm://ctx_menu.js");
+                    frame.execute_java_script(Some(&ctx_cs), Some(&ctx_url), 0);
+                }
             }
             if settings.enable_seventv && url.contains("twitch.tv") {
                 let sv_cs = CefString::from(SEVENTV_SCRIPT);
@@ -1204,7 +1232,7 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            log_startup("CEF context initialized — creating Swarm v0.3.3 multi-tab host");
+            log_startup("CEF context initialized — creating Swarm v0.3.5 multi-tab host");
             let (show_bm, restore_sess, port, token) = self
                 .rt
                 .app_state
@@ -1361,7 +1389,7 @@ fn main() {
     let mut app = SwarmApp::new(user_settings.clone(), initial_url.clone(), rt.clone());
 
     if std::env::args().len() <= 1 {
-        log_startup("v0.3.3 main() entered — api_hash called, running execute_process");
+        log_startup("v0.3.5 main() entered — api_hash called, running execute_process");
     }
     let ret = execute_process(Some(main_args), Some(&mut app), std::ptr::null_mut());
     if ret >= 0 {
@@ -1387,11 +1415,18 @@ fn main() {
             .lock()
             .map(|s| s.token.clone())
             .unwrap_or_default();
+        let inst_json = serde_json::json!({ "port": api_port, "token": token }).to_string();
+        let _ = std::fs::write(data_dir().join("running_instance.json"), inst_json);
         swarm_home::write_home_page(&user_settings, api_port, &token)
     };
     let cli_url = std::env::args().skip(1).find_map(|arg| {
-        let a = arg.trim();
-        if a.is_empty() || a.starts_with('-') {
+        let raw = arg.trim();
+        let a = raw
+            .strip_prefix("--swarm-url=")
+            .unwrap_or(raw)
+            .trim()
+            .trim_matches('"');
+        if a.is_empty() || (raw.starts_with('-') && !raw.starts_with("--swarm-url=")) {
             return None;
         }
         if a.starts_with("http://") || a.starts_with("https://") || a.starts_with("file://") {
@@ -1406,6 +1441,30 @@ fn main() {
         }
         None
     });
+
+    // Single-instance check: if Swarm is already running, forward the link as a new tab and exit!
+    let inst_file = data_dir().join("running_instance.json");
+    if let Ok(raw_inst) = std::fs::read_to_string(&inst_file) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw_inst) {
+            if let (Some(p), Some(tok)) = (v.get("port").and_then(|x| x.as_u64()), v.get("token").and_then(|x| x.as_str())) {
+                let agent = ureq::AgentBuilder::new()
+                    .timeout(std::time::Duration::from_millis(800))
+                    .build();
+                let focus_url = format!("http://127.0.0.1:{p}/api/window/focus?token={tok}");
+                if agent.post(&focus_url).send_string("{}").is_ok() {
+                    if let Some(ref open_u) = cli_url {
+                        let new_tab_url = format!("http://127.0.0.1:{p}/api/tabs/new?token={tok}");
+                        let body = serde_json::json!({ "url": open_u, "activate": true }).to_string();
+                        let _ = agent
+                            .post(&new_tab_url)
+                            .set("Content-Type", "application/json")
+                            .send_string(&body);
+                    }
+                    std::process::exit(0);
+                }
+            }
+        }
+    }
 
     let resolved_start = if let Some(u) = cli_url {
         u
@@ -1428,7 +1487,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.3.3 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.3.5 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),
@@ -1449,6 +1508,7 @@ fn main() {
         locales_dir_path: CefString::from(loc_str.as_str()),
         log_file: CefString::from(log_str.as_str()),
         persist_session_cookies: 1,
+        user_agent_product: CefString::from("Chrome/158.0.0.0"),
         ..Default::default()
     };
 
@@ -1494,5 +1554,6 @@ fn main() {
     log_startup("CEF initialize() succeeded — entering message loop");
     run_message_loop();
     shutdown();
+    let _ = std::fs::remove_file(data_dir().join("running_instance.json"));
     log_startup("Swarm shut down cleanly");
 }

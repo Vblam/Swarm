@@ -721,3 +721,61 @@ pub fn custom_context_menu_script(search_engine: &str) -> String {
 }})();"#
     )
 }
+
+
+pub const HW_VIDEO_CODEC_SCRIPT: &str = r#"(() => {
+  if (!location.hostname.includes('youtube.com')) return;
+  if (window.__swarmHwCodecActive) return;
+  window.__swarmHwCodecActive = true;
+
+  // Prefer GPU hardware-decoded VP9 (supports 4K/1440p60) & H.264 over CPU-decoded AV1
+  try {
+    if (window.MediaSource && typeof MediaSource.isTypeSupported === 'function') {
+      const orig = MediaSource.isTypeSupported.bind(MediaSource);
+      MediaSource.isTypeSupported = function(mime) {
+        if (typeof mime === 'string' && mime.toLowerCase().includes('av01')) {
+          return false;
+        }
+        return orig(mime);
+      };
+    }
+    const proto = HTMLMediaElement && HTMLMediaElement.prototype;
+    if (proto && typeof proto.canPlayType === 'function') {
+      const origCan = proto.canPlayType;
+      proto.canPlayType = function(mime) {
+        if (typeof mime === 'string' && mime.toLowerCase().includes('av01')) {
+          return '';
+        }
+        return origCan.call(this, mime);
+      };
+    }
+  } catch (_) {}
+})();"#;
+
+pub const AUDIO_DETECT_SCRIPT: &str = r#"(() => {
+  if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
+  if (location.hostname === '127.0.0.1') return;
+  if (window.__swarmAudioDetectActive) return;
+  window.__swarmAudioDetectActive = true;
+
+  const MARK = '\u200B\u200C';
+  let lastPlaying = false;
+
+  const check = () => {
+    const media = document.querySelectorAll('video, audio');
+    let playing = false;
+    for (const el of media) {
+      if (!el.paused && !el.ended && el.readyState >= 2 && !el.muted && el.volume > 0) {
+        playing = true;
+        break;
+      }
+    }
+    if (playing !== lastPlaying) {
+      lastPlaying = playing;
+      const clean = (document.title || '').replace(/^\u200B\u200C/, '');
+      document.title = playing ? (MARK + clean) : clean;
+    }
+  };
+
+  setInterval(check, 650);
+})();"#;
