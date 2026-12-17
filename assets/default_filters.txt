@@ -1,5 +1,5 @@
-! Volt Browser built-in offline filter rules (uBlock / EasyList syntax)
-! Tuned to block real ad networks without breaking Twitch, Kick, YouTube, or SPAs.
+! Swarm Browser built-in offline filter rules (uBlock / EasyList syntax)
+! Tuned to block real ad networks, popups, and trackers without breaking Twitch, Kick, YouTube, X, or logins.
 
 ||doubleclick.net^
 ||googlesyndication.com^
@@ -7,6 +7,7 @@
 ||googletagservices.com^
 ||adservice.google.com^
 ||pagead2.googlesyndication.com^
+||tpc.googlesyndication.com^
 ||adnxs.com^
 ||adsrvr.org^
 ||advertising.com^
@@ -29,6 +30,35 @@
 ||ads-twitter.com^
 ||static.ads-twitter.com^
 ||pixel.advertising.com^
+||amazon-adsystem.com^
+||adform.net^
+||casalemedia.com^
+||quantserve.com^
+||sharethrough.com^
+||smartadserver.com^
+||spotxchange.com^
+||teads.tv^
+||revcontent.com^
+||adsterra.com^
+||highperformanceformat.com^
+||effectivegatecpm.com^
+||profitablegatecpm.com^
+||clickadu.com^
+||adcash.com^
+||hilltopads.net^
+||monetag.com^
+||juicyads.com^
+||trafficjunky.net^
+||trafficstars.com^
+||doubleverify.com^
+||scorecardresearch.com^
+||hotjar.com^
+||clarity.ms^
+||bat.bing.com^
+||analytics.tiktok.com^
+||google-analytics.com^
+||googletagmanager.com^
+||connect.facebook.net/signals^
 
 ! Common cosmetic ad hiding rules
 ##.adsbygoogle
@@ -43,4 +73,10 @@
 ##ytd-promoted-sparkles-web-renderer
 ##ytd-ad-slot-renderer
 ##ytd-banner-promo-renderer
+##ytd-in-feed-ad-layout-renderer
+##ytd-action-companion-ad-renderer
+##ytd-rich-item-renderer:has(ytd-ad-slot-renderer)
+###masthead-ad
 ##.companion-ad-container
+##.ytp-ad-overlay-container
+##.ytp-ad-image-overlay

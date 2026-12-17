@@ -15,6 +15,7 @@ pub struct AdblockEngine {
     blocked_count: Rc<Cell<u64>>,
     filter_path: PathBuf,
     rule_count: Rc<Cell<usize>>,
+    blocked_domains: Rc<RefCell<Vec<String>>>,
 }
 
 impl AdblockEngine {
@@ -29,12 +30,14 @@ impl AdblockEngine {
             });
 
         let rules = count_rules(&rules_text);
+        let domains = extract_blocked_domains(&rules_text);
         let engine = build_engine(&rules_text);
         Self {
             engine: Rc::new(RefCell::new(engine)),
             blocked_count: Rc::new(Cell::new(0)),
             filter_path,
             rule_count: Rc::new(Cell::new(rules)),
+            blocked_domains: Rc::new(RefCell::new(domains)),
         }
     }
 
@@ -72,7 +75,7 @@ impl AdblockEngine {
     /// Leaves Twitch/Kick internal API fetch calls untouched while still blocking external ad tags
     /// and counting every blocked ad element live in the toolbar shield badge.
     pub fn build_page_script(&self) -> String {
-        let mut blocked_domains = extract_blocked_domains(DEFAULT_FILTERS);
+        let mut blocked_domains = self.blocked_domains.borrow().clone();
         for extra in [
             "doubleclick.net",
             "googlesyndication.com",
@@ -119,7 +122,7 @@ impl AdblockEngine {
     || host.includes('login.live.com');
   if (isStrictAuth) return;
   const VOLT_BLOCK = {domains_json};
-  const CSS_TEXT = `.adsbygoogle,.ad-banner,.ad-container,.ad-slot,.ad-wrapper,[id^="google_ads_"],[data-ad-slot],[aria-label="Advertisement"],ytd-display-ad-renderer,ytd-promoted-sparkles-web-renderer,ytd-ad-slot-renderer,ytd-banner-promo-renderer,ytd-in-feed-ad-layout-renderer,.companion-ad-container,.ytp-ad-overlay-container{{display:none!important;}}`;
+  const CSS_TEXT = `.adsbygoogle,.ad-banner,.ad-container,.ad-slot,.ad-wrapper,[id^="google_ads_"],[data-ad-slot],[aria-label="Advertisement"],ytd-display-ad-renderer,ytd-promoted-sparkles-web-renderer,ytd-ad-slot-renderer,ytd-banner-promo-renderer,ytd-in-feed-ad-layout-renderer,ytd-action-companion-ad-renderer,ytd-rich-item-renderer:has(ytd-ad-slot-renderer),#masthead-ad,.companion-ad-container,.ytp-ad-overlay-container,.ytp-ad-image-overlay,.ytp-ad-player-overlay-layout{{display:none!important;}}`;
 
   let adblockEnabled = true;
   let pendingHits = 0;
@@ -192,20 +195,31 @@ impl AdblockEngine {
     if (hits > 0) reportHit(hits);
   }};
 
-  // YouTube smart ad skipper
+  // YouTube smart ad skipper (mute + 16x + instant jump + restore)
   const startYouTubeSkipper = () => {{
     if (!isYouTube) return;
+    let wasAdMuted = false;
+    let prevMuted = false;
     setInterval(() => {{
       if (!adblockEnabled) return;
-      const skipBtn = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button');
-      if (skipBtn) {{ skipBtn.click(); reportHit(1); }}
-      const player = document.querySelector('.html5-video-player.ad-showing');
+      const skipBtn = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, button[id^="skip-button"], .ytp-ad-overlay-close-button');
+      if (skipBtn) {{ try {{ skipBtn.click(); }} catch (_) {{}} reportHit(1); }}
+      const player = document.querySelector('.html5-video-player.ad-showing, .html5-video-player.ad-interrupting');
       const video = document.querySelector('video');
-      if (player && video && isFinite(video.duration) && video.duration > 0) {{
-        video.currentTime = video.duration;
+      if (player && video) {{
+        if (!wasAdMuted) {{ prevMuted = video.muted; wasAdMuted = true; }}
+        video.muted = true;
+        try {{ video.playbackRate = 16; }} catch (_) {{}}
+        if (isFinite(video.duration) && video.duration > 0) {{
+          video.currentTime = Math.max(video.currentTime, video.duration - 0.1);
+        }}
         reportHit(1);
+      }} else if (wasAdMuted && video) {{
+        wasAdMuted = false;
+        video.muted = prevMuted;
+        try {{ video.playbackRate = 1; }} catch (_) {{}}
       }}
-    }}, 500);
+    }}, 200);
   }};
 
   // Count third-party ad/tracker resource requests observed by PerformanceObserver
@@ -274,6 +288,17 @@ impl AdblockEngine {
       return _fetch.apply(this, arguments);
     }};
   }}
+
+  const _xhrOpen = XMLHttpRequest.prototype.open;
+  if (typeof _xhrOpen === 'function') {{
+    XMLHttpRequest.prototype.open = function(method, url) {{
+      if (adblockEnabled && typeof url === 'string' && isBlocked(url)) {{
+        reportHit(1);
+        return _xhrOpen.call(this, method, 'data:text/plain,', true);
+      }}
+      return _xhrOpen.apply(this, arguments);
+    }};
+  }}
 }})();"#
         )
     }
@@ -283,6 +308,7 @@ impl AdblockEngine {
         let _ = fs::write(&self.filter_path, &combined);
         let rules = count_rules(&combined);
         *self.engine.borrow_mut() = build_engine(&combined);
+        *self.blocked_domains.borrow_mut() = extract_blocked_domains(&combined);
         self.rule_count.set(rules);
         rules
     }
@@ -326,5 +352,6 @@ fn extract_blocked_domains(raw: &str) -> Vec<String> {
                 Some(host.to_lowercase())
             }
         })
+        .take(1500)
         .collect()
 }

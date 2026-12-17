@@ -311,6 +311,8 @@ fn build_tab_webview(
     let proxy_dl = proxy.clone();
     let proxy_dl_done = proxy.clone();
     let proxy_new_win = proxy.clone();
+    let adblock_popup = adblock.clone();
+    let proxy_popup_blk = proxy.clone();
 
     let mut builder = WebViewBuilder::new_with_web_context(context)
         .with_bounds(content_rect)
@@ -334,6 +336,10 @@ fn build_tab_webview(
         })
         .with_new_window_req_handler(move |new_url, _features| {
             if !new_url.is_empty() {
+                if adblock_enabled && adblock_popup.should_block(&new_url, &new_url, "document") {
+                    let _ = proxy_popup_blk.send_event(UserEvent::AdBlocked(1));
+                    return NewWindowResponse::Deny;
+                }
                 let _ = proxy_new_win.send_event(UserEvent::NewTab(Some(new_url)));
             }
             NewWindowResponse::Deny
