@@ -284,6 +284,9 @@ wrap_app! {
 }
 
 fn main() {
+    // REQUIRED by CEF 140+/158 before calling execute_process() or initialize()
+    let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
+
     let args = Args::new();
     let main_args = args.as_main_args();
 
@@ -305,6 +308,9 @@ fn main() {
 
     let mut app = SwarmApp::new(user_settings, start_url, blocker);
 
+    if std::env::args().len() <= 1 {
+        log_startup("v0.2.2 main() entered — api_hash called, running execute_process");
+    }
     // Handle Chromium helper subprocesses (renderer / GPU / utility) — all run as swarm.exe
     let ret = execute_process(Some(main_args), Some(&mut app), std::ptr::null_mut());
     if ret >= 0 {
@@ -319,7 +325,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.2.1 starting | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.2.2 starting | exe_dir={} | has_libcef={} | has_locales={} ===",
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),
         locales_dir.exists()
