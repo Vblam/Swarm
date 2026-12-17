@@ -673,6 +673,7 @@ wrap_resource_request_handler! {
 wrap_download_handler! {
     struct SwarmDownloadHandler {
         rt: SharedRuntime,
+        tab_id: u64,
     }
 
     impl DownloadHandler {
@@ -705,6 +706,8 @@ wrap_download_handler! {
             let dest = unique_download_path(&dl_dir, &name);
             let dest_str = dest.to_string_lossy().to_string();
 
+            let mut switch_back_to: Option<(local_api::UiDispatcher, u64)> = None;
+
             if let Some(item) = download_item {
                 let id = item.id();
                 let url = CefString::from(&item.url()).to_string();
@@ -714,6 +717,23 @@ wrap_download_handler! {
                     .unwrap_or(&name)
                     .to_string();
                 if let Ok(mut st) = self.rt.app_state.lock() {
+                    let is_blank_dl_tab = st.tabs.len() > 1
+                        && st
+                            .tabs
+                            .iter()
+                            .find(|t| t.id == self.tab_id)
+                            .map(|t| !t.can_go_back && !t.url.starts_with("http://127.0.0.1:"))
+                            .unwrap_or(false);
+                    let auto_close_tab_id = if is_blank_dl_tab {
+                        if let Some(other_id) = st.tabs.iter().find(|t| t.id != self.tab_id).map(|t| t.id) {
+                            if let Some(disp) = st.ui_dispatch.clone() {
+                                switch_back_to = Some((disp, other_id));
+                            }
+                        }
+                        Some(self.tab_id)
+                    } else {
+                        None
+                    };
                     st.downloads.insert(
                         0,
                         DownloadEntry {
@@ -727,6 +747,7 @@ wrap_download_handler! {
                             complete: false,
                             canceled: false,
                             in_progress: true,
+                            auto_close_tab_id,
                         },
                     );
                     if st.downloads.len() > 50 {
@@ -737,6 +758,10 @@ wrap_download_handler! {
 
             let cs = CefString::from(dest_str.as_str());
             cb.cont(Some(&cs), 0);
+
+            if let Some((disp, other_id)) = switch_back_to {
+                disp(UiCommand::SwitchTab { id: other_id });
+            }
             1
         }
 
@@ -751,15 +776,20 @@ wrap_download_handler! {
             let received = item.received_bytes();
             let total = item.total_bytes();
             let pct = item.percent_complete();
-            let complete = item.is_complete() != 0;
+            let raw_complete = item.is_complete() != 0;
             let canceled = item.is_canceled() != 0;
-            let in_progress = item.is_in_progress() != 0;
+            let raw_in_progress = item.is_in_progress() != 0;
+            let is_done = raw_complete
+                || (!canceled && !raw_in_progress && (pct >= 100 || (total > 0 && received >= total)));
+
+            let mut close_tab_cmd: Option<(local_api::UiDispatcher, u64)> = None;
 
             if let Ok(mut st) = self.rt.app_state.lock() {
+                let mut close_tid: Option<u64> = None;
                 if let Some(entry) = st.downloads.iter_mut().find(|d| d.id == id) {
                     let mut final_received = received;
                     let mut final_total = total;
-                    if complete {
+                    if is_done {
                         if let Ok(meta) = std::fs::metadata(&entry.full_path) {
                             let disk_len = meta.len() as i64;
                             if disk_len > final_received {
@@ -774,11 +804,26 @@ wrap_download_handler! {
                     }
                     entry.received_bytes = final_received;
                     entry.total_bytes = final_total;
-                    entry.percent = if complete { 100 } else { pct };
-                    entry.complete = complete;
+                    entry.percent = if is_done { 100 } else { pct };
+                    entry.complete = is_done;
                     entry.canceled = canceled;
-                    entry.in_progress = in_progress;
+                    entry.in_progress = raw_in_progress && !is_done && !canceled;
+
+                    if is_done || canceled {
+                        close_tid = entry.auto_close_tab_id.take();
+                    }
                 }
+                if let Some(tid) = close_tid {
+                    if st.tabs.len() > 1 {
+                        if let Some(disp) = st.ui_dispatch.clone() {
+                            close_tab_cmd = Some((disp, tid));
+                        }
+                    }
+                }
+            }
+
+            if let Some((disp, tid)) = close_tab_cmd {
+                disp(UiCommand::CloseTab { id: tid });
             }
         }
     }
@@ -1237,7 +1282,7 @@ wrap_client! {
             if self.is_chrome {
                 None
             } else {
-                Some(SwarmDownloadHandler::new(self.rt.clone()))
+                Some(SwarmDownloadHandler::new(self.rt.clone(), self.tab_id))
             }
         }
     }
@@ -1251,7 +1296,7 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            log_startup("CEF context initialized — creating Swarm v0.4.1 multi-tab host");
+            log_startup("CEF context initialized — creating Swarm v0.4.2 multi-tab host");
             let (show_bm, restore_sess, port, token) = self
                 .rt
                 .app_state
@@ -1390,7 +1435,7 @@ fn main() {
         std::process::exit(ret);
     }
 
-    log_startup("v0.4.1 main() browser process entered — initializing Swarm");
+    log_startup("v0.4.2 main() browser process entered — initializing Swarm");
 
     let user_settings = load_settings();
     let auto_check_updates = user_settings.auto_check_updates;
@@ -1508,7 +1553,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.4.1 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.4.2 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),

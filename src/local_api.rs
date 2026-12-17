@@ -45,6 +45,8 @@ pub struct DownloadEntry {
     pub complete: bool,
     pub canceled: bool,
     pub in_progress: bool,
+    #[serde(skip)]
+    pub auto_close_tab_id: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -328,6 +330,7 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
                     "active_downloads": active_downloads,
                     "download_progress": download_progress,
                     "download_done_count": download_done_count,
+                    "recent_downloads": st.downloads.iter().take(4).collect::<Vec<_>>(),
                     "active_dark": active_dark,
                     "active_volume": active_volume,
                     "has_update": st.update_info.is_some(),

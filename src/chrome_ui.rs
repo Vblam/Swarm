@@ -215,6 +215,51 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
     background: var(--surface); color: var(--muted); font-size: 11px; cursor: pointer;
   }}
   .vol-chip:hover {{ color: var(--text); border-color: var(--accent); }}
+  .dl-pop {{
+    pointer-events: auto; display: none; position: fixed; right: 12px;
+    width: 316px; background: #100d1d; border: 1px solid rgba(145,70,255,0.45); border-radius: 12px;
+    box-shadow: 0 16px 40px rgba(0,0,0,0.72), 0 0 20px rgba(145,70,255,0.18);
+    padding: 10px 12px; color: var(--text);
+  }}
+  .dl-pop.show {{ display: block; }}
+  .dl-pop-head {{
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; font-weight: 700; margin-bottom: 8px; padding-bottom: 6px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+  }}
+  .dl-pop-list {{ display: flex; flex-direction: column; gap: 8px; max-height: 210px; overflow-y: auto; }}
+  .dl-item {{
+    background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 9px; padding: 7px 9px;
+  }}
+  .dl-item-top {{ display: flex; align-items: center; justify-content: space-between; gap: 8px; }}
+  .dl-item-name {{
+    font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1;
+  }}
+  .dl-item-meta {{ font-size: 11px; color: var(--muted); margin-top: 2px; }}
+  .dl-item-meta.done {{ color: #86efac; }}
+  .dl-item-bar {{
+    height: 6px; border-radius: 999px; background: rgba(255,255,255,0.1);
+    margin-top: 6px; overflow: hidden;
+  }}
+  .dl-item-fill {{
+    height: 100%; border-radius: 999px;
+    background: linear-gradient(90deg, #9146ff, #53fc18);
+    transition: width .25s ease;
+  }}
+  .dl-item-fill.indet {{
+    width: 45%;
+    animation: dlSlide 1s ease-in-out infinite alternate;
+  }}
+  .dl-mini-btn {{
+    border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.06);
+    color: var(--text); border-radius: 6px; padding: 2px 7px; font-size: 11px; cursor: pointer; flex-shrink: 0;
+  }}
+  .dl-mini-btn:hover {{ border-color: var(--accent); background: rgba(145,70,255,0.2); }}
+  .dl-pop-foot {{
+    margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.08);
+    display: flex; justify-content: space-between; align-items: center;
+  }}
 </style>
 </head>
 <body>
@@ -252,6 +297,17 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
         <button class="vol-chip" data-v="300">300%</button>
       </div>
     </div>
+    <div class="dl-pop" id="dlPop">
+      <div class="dl-pop-head">
+        <span>Downloads</span>
+        <button class="dl-mini-btn" id="dlPopClose" title="Close">×</button>
+      </div>
+      <div class="dl-pop-list" id="dlPopList"></div>
+      <div class="dl-pop-foot">
+        <button class="dl-mini-btn" id="dlPopFolder">Open folder</button>
+        <button class="dl-mini-btn" id="dlPopAll">All downloads →</button>
+      </div>
+    </div>
   </div>
 
 <script>
@@ -263,7 +319,12 @@ let lastActiveUrl = "";
 let lastTabsSig = "";
 let lastBmSig = "";
 let lastDlDoneCount = -1;
+let lastDlTopId = -1;
 let dlDoneTimer = null;
+let dlPopAutoHide = null;
+let dlPopHovered = false;
+let dlPopManual = false;
+let latestRecentDls = [];
 
 const THEME_ACCENTS = {{
   juicer: '#9146ff',
@@ -473,6 +534,26 @@ function renderTabs(data) {{
     }}
   }}
 
+  latestRecentDls = data.recent_downloads || [];
+  const topId = latestRecentDls.length ? latestRecentDls[0].id : -1;
+  const isNewDl = lastDlTopId >= 0 && topId >= 0 && topId !== lastDlTopId;
+  if (lastDlTopId < 0) lastDlTopId = topId;
+  else if (topId >= 0) lastDlTopId = topId;
+
+  const dlPopEl = document.getElementById('dlPop');
+  if (isNewDl) {{
+    dlPopManual = false;
+    openDlPop(latestRecentDls);
+  }} else if (dlPopEl.classList.contains('show')) {{
+    renderDlPop(latestRecentDls);
+    if (activeDls === 0 && !dlPopManual && !dlPopHovered && !dlPopAutoHide) {{
+      dlPopAutoHide = setTimeout(() => {{
+        dlPopAutoHide = null;
+        if (!dlPopHovered && !dlPopManual) closeDlPop();
+      }}, 4200);
+    }}
+  }}
+
   const updBtn = document.getElementById('updBtn');
   if (data.has_update) {{
     updBtn.style.display = 'inline-flex';
@@ -518,7 +599,97 @@ document.getElementById('backBtn').onclick = () => api('POST', '/api/tabs/nav', 
 document.getElementById('fwdBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'forward' }});
 document.getElementById('reloadBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'reload' }});
 document.getElementById('homeBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'home' }});
-document.getElementById('dlBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'downloads' }});
+function fmtDlBytes(b) {{
+  const n = Number(b) || 0;
+  if (n < 1024) return `${{n}} B`;
+  if (n < 1024 * 1024) return `${{(n / 1024).toFixed(1)}} KB`;
+  if (n < 1024 * 1024 * 1024) return `${{(n / (1024 * 1024)).toFixed(2)}} MB`;
+  return `${{(n / (1024 * 1024 * 1024)).toFixed(2)}} GB`;
+}}
+
+function renderDlPop(items) {{
+  const list = document.getElementById('dlPopList');
+  list.innerHTML = '';
+  if (!items || !items.length) {{
+    list.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:6px 2px">No recent downloads</div>';
+    return;
+  }}
+  items.forEach(d => {{
+    const card = document.createElement('div');
+    card.className = 'dl-item';
+    const isActive = d.in_progress && !d.complete && !d.canceled;
+    const top = document.createElement('div');
+    top.className = 'dl-item-top';
+    const name = document.createElement('div');
+    name.className = 'dl-item-name';
+    name.textContent = d.filename || d.url;
+    name.title = d.filename || d.url;
+    const openBtn = document.createElement('button');
+    openBtn.className = 'dl-mini-btn';
+    openBtn.textContent = '📁';
+    openBtn.title = 'Show in folder';
+    openBtn.onclick = () => api('POST', '/api/downloads/open_folder', {{ path: d.full_path }});
+    top.append(name, openBtn);
+
+    const meta = document.createElement('div');
+    meta.className = 'dl-item-meta' + (d.complete ? ' done' : '');
+    const sz = d.total_bytes > 0 && isActive
+      ? `${{fmtDlBytes(d.received_bytes)}} / ${{fmtDlBytes(d.total_bytes)}}`
+      : fmtDlBytes(d.received_bytes > 0 ? d.received_bytes : d.total_bytes);
+    const st = d.complete ? 'Done ✓' : (d.canceled ? 'Canceled' : (d.percent >= 0 ? `${{d.percent}}%` : 'Downloading...'));
+    meta.textContent = `${{sz}} · ${{st}}`;
+    card.append(top, meta);
+
+    if (isActive) {{
+      const track = document.createElement('div');
+      track.className = 'dl-item-bar';
+      const fill = document.createElement('div');
+      fill.className = 'dl-item-fill' + (d.percent < 0 ? ' indet' : '');
+      if (d.percent >= 0) fill.style.width = `${{Math.max(6, d.percent)}}%`;
+      track.appendChild(fill);
+      card.appendChild(track);
+    }}
+    list.appendChild(card);
+  }});
+}}
+
+function openDlPop(items) {{
+  if (dlPopAutoHide) {{ clearTimeout(dlPopAutoHide); dlPopAutoHide = null; }}
+  document.getElementById('suggestBox').classList.remove('show');
+  document.getElementById('volPop').classList.remove('show');
+  renderDlPop(items);
+  const pop = document.getElementById('dlPop');
+  pop.classList.add('show');
+  const h = Math.min(310, Math.max(130, (items ? items.length : 1) * 68 + 86));
+  setOverlay(h);
+}}
+
+function closeDlPop() {{
+  if (dlPopAutoHide) {{ clearTimeout(dlPopAutoHide); dlPopAutoHide = null; }}
+  dlPopManual = false;
+  document.getElementById('dlPop').classList.remove('show');
+  if (!document.getElementById('volPop').classList.contains('show') && !document.getElementById('suggestBox').classList.contains('show')) {{
+    setOverlay(0);
+  }}
+}}
+
+document.getElementById('dlPop').onmouseenter = () => {{ dlPopHovered = true; }};
+document.getElementById('dlPop').onmouseleave = () => {{ dlPopHovered = false; }};
+document.getElementById('dlPopClose').onclick = () => closeDlPop();
+document.getElementById('dlPopFolder').onclick = () => api('POST', '/api/downloads/open_folder', {{}});
+document.getElementById('dlPopAll').onclick = () => {{ closeDlPop(); api('POST', '/api/tabs/nav', {{ action: 'downloads' }}); }};
+
+document.getElementById('dlBtn').onclick = () => {{
+  const pop = document.getElementById('dlPop');
+  if (pop.classList.contains('show')) {{
+    closeDlPop();
+  }} else if (latestRecentDls.length) {{
+    dlPopManual = true;
+    openDlPop(latestRecentDls);
+  }} else {{
+    api('POST', '/api/tabs/nav', {{ action: 'downloads' }});
+  }}
+}};
 document.getElementById('setBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'settings' }});
 document.getElementById('updBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'updates' }});
 
@@ -560,6 +731,8 @@ function setOverlay(extraPx) {{
 function closeOverlays() {{
   document.getElementById('suggestBox').classList.remove('show');
   document.getElementById('volPop').classList.remove('show');
+  document.getElementById('dlPop').classList.remove('show');
+  dlPopManual = false;
   suggestions = [];
   sugIdx = -1;
   setOverlay(0);

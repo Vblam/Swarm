@@ -205,7 +205,7 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><img class="brand-avatar" src="http://127.0.0.1:{port}/assets/logo.png?token={token}" alt="xQc">Swarm <span class="juicer-tag">JUICER</span> <span class="muted" id="verLabel">v0.4.1</span></div>
+    <div class="brand"><img class="brand-avatar" src="http://127.0.0.1:{port}/assets/logo.png?token={token}" alt="xQc">Swarm <span class="juicer-tag">JUICER</span> <span class="muted" id="verLabel">v0.4.2</span></div>
     <nav class="nav" id="nav">
       <button data-tab="home" class="active">Home</button>
       <button data-tab="shields">Shields</button>
