@@ -74,6 +74,12 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
     background: var(--bar); color: var(--text);
     border-color: var(--border);
   }}
+  .tab.pinned {{
+    min-width: 40px; max-width: 44px; flex: 0 0 42px;
+    padding: 0; justify-content: center; gap: 0;
+  }}
+  .tab.pinned .tab-title, .tab.pinned .tab-mini.close {{ display: none; }}
+  .tab.drag-over {{ box-shadow: inset 2px 0 0 #53fc18; }}
   .tab-fav {{
     width: 14px; height: 14px; border-radius: 3px; flex-shrink: 0;
     object-fit: contain;
@@ -260,6 +266,50 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
     margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.08);
     display: flex; justify-content: space-between; align-items: center;
   }}
+  .btn.hud-pill {{
+    font-size: 11px; font-weight: 700; padding: 0 8px; gap: 4px;
+    border-color: rgba(145,70,255,0.35); background: rgba(145,70,255,0.1); color: #ddd6fe;
+  }}
+  .btn.hud-pill.ram-warn {{ border-color: rgba(245,158,11,0.55); color: #fde68a; }}
+  .btn.hud-pill.ram-hot {{ border-color: rgba(239,68,68,0.6); color: #fecaca; }}
+  .speed-section {{ margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08); }}
+  .speed-presets {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-top: 6px; }}
+  .speed-chip {{
+    padding: 4px 0; border-radius: 7px; border: 1px solid var(--border);
+    background: rgba(255,255,255,0.04); color: var(--muted); font-size: 11px; cursor: pointer;
+  }}
+  .speed-chip:hover, .speed-chip.active {{ color: #fff; border-color: #53fc18; background: rgba(83,252,24,0.14); }}
+  .cmd-pop {{
+    pointer-events: auto; display: none; width: min(560px, 92%); margin: 8px auto 0;
+    background: #100d1d; border: 1px solid rgba(145,70,255,0.55); border-radius: 13px;
+    box-shadow: 0 18px 46px rgba(0,0,0,0.78), 0 0 24px rgba(145,70,255,0.22);
+    padding: 8px; color: var(--text);
+  }}
+  .cmd-pop.show {{ display: block; }}
+  .cmd-input {{
+    width: 100%; padding: 8px 11px; border-radius: 9px;
+    border: 1px solid rgba(255,255,255,0.12); background: rgba(0,0,0,0.38);
+    color: var(--text); font-size: 13px; outline: none; user-select: text;
+  }}
+  .cmd-input:focus {{ border-color: #53fc18; }}
+  .cmd-list {{ margin-top: 6px; max-height: 225px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }}
+  .cmd-row {{
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 10px; border-radius: 8px; cursor: pointer; font-size: 12.5px;
+  }}
+  .cmd-row:hover, .cmd-row.sel {{ background: rgba(145,70,255,0.22); }}
+  .cmd-kind {{ font-size: 10px; color: #b7ff9a; background: rgba(83,252,24,0.14); padding: 1px 6px; border-radius: 999px; }}
+  .tab-menu {{
+    pointer-events: auto; display: none; position: fixed; z-index: 1200;
+    min-width: 168px; background: #100d1d; border: 1px solid rgba(145,70,255,0.5);
+    border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,0.75); padding: 4px;
+  }}
+  .tab-menu.show {{ display: block; }}
+  .tab-menu button {{
+    width: 100%; text-align: left; padding: 6px 10px; border-radius: 7px; border: none;
+    background: transparent; color: var(--text); font-size: 12px; cursor: pointer;
+  }}
+  .tab-menu button:hover {{ background: rgba(145,70,255,0.25); }}
 </style>
 </head>
 <body>
@@ -279,7 +329,8 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
     <button class="btn" id="darkBtn" title="Force Dark Mode for this site (Ctrl+Shift+D)">🌙</button>
     <button class="btn" id="bmBtn" title="Bookmark current tab (Ctrl+D)">★</button>
     <button class="btn dl-btn" id="dlBtn" title="Downloads"><span id="dlLabel">↓</span><span class="dl-bar-track"><span class="dl-bar-fill" id="dlBarFill"></span></span></button>
-    <button class="btn shield-on" id="shieldBtn" title="Toggle Swarm Shields">🛡 ON</button>
+    <button class="btn hud-pill" id="ramPill" title="Live Swarm RAM (click for Control Center)">⚡ -- MB</button>
+    <button class="btn shield-on" id="shieldBtn" title="Toggle Swarm Shields (ads blocked this session)">🛡 ON</button>
     <button class="btn upd" id="updBtn" title="Update available">Update</button>
     <button class="btn" id="setBtn" title="Swarm Settings">⚙</button>
     <div class="load-bar" id="loadBar"></div>
@@ -296,6 +347,19 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
         <button class="vol-chip" data-v="200">200%</button>
         <button class="vol-chip" data-v="300">300%</button>
       </div>
+      <div class="speed-section">
+        <div class="vol-head"><strong>Video Speed</strong><span id="speedVal">1.0x</span></div>
+        <div class="speed-presets">
+          <button class="speed-chip" data-s="0.5">0.5x</button>
+          <button class="speed-chip" data-s="1">1x</button>
+          <button class="speed-chip" data-s="1.25">1.25x</button>
+          <button class="speed-chip" data-s="1.5">1.5x</button>
+          <button class="speed-chip" data-s="2">2x</button>
+          <button class="speed-chip" data-s="2.5">2.5x</button>
+          <button class="speed-chip" data-s="3">3x</button>
+          <button class="speed-chip" data-s="4">4x</button>
+        </div>
+      </div>
     </div>
     <div class="dl-pop" id="dlPop">
       <div class="dl-pop-head">
@@ -308,6 +372,17 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
         <button class="dl-mini-btn" id="dlPopAll">All downloads →</button>
       </div>
     </div>
+    <div class="cmd-pop" id="cmdPop">
+      <input class="cmd-input" id="cmdInput" type="text" placeholder="Jump to tab, bookmark, xQc stream, or action... (Ctrl+K)" autocomplete="off" spellcheck="false" />
+      <div class="cmd-list" id="cmdList"></div>
+    </div>
+    <div class="tab-menu" id="tabMenu">
+      <button id="tmPin">📌 Pin / Unpin Tab</button>
+      <button id="tmDup">⧉ Duplicate Tab</button>
+      <button id="tmMute">🔇 Mute / Unmute</button>
+      <button id="tmCloseOthers">✕ Close Other Tabs</button>
+      <button id="tmClose">× Close Tab</button>
+    </div>
   </div>
 
 <script>
@@ -318,6 +393,12 @@ let activeTabId = 0;
 let lastActiveUrl = "";
 let lastTabsSig = "";
 let lastBmSig = "";
+let draggedTabId = 0;
+let tabMenuTarget = null;
+let latestTabsCache = [];
+let latestBookmarksCache = [];
+let cmdItems = [];
+let cmdIdx = 0;
 let lastDlDoneCount = -1;
 let lastDlTopId = -1;
 let dlDoneTimer = null;
@@ -411,7 +492,9 @@ function renderTabs(data) {{
     document.documentElement.style.setProperty('--bar', '#111622');
   }}
 
-  const sig = JSON.stringify([activeTabId, tabs.map(t => [t.id, t.title, t.url, t.muted, !!t.has_audio])]);
+  latestTabsCache = tabs;
+  latestBookmarksCache = data.bookmarks || [];
+  const sig = JSON.stringify([activeTabId, tabs.map(t => [t.id, t.title, t.url, t.muted, !!t.has_audio, !!t.pinned])]);
   if (sig !== lastTabsSig) {{
     lastTabsSig = sig;
     const row = document.getElementById('tabsRow');
@@ -420,7 +503,24 @@ function renderTabs(data) {{
 
     tabs.forEach(t => {{
       const el = document.createElement('div');
-      el.className = 'tab' + (t.id === activeTabId ? ' active' : '');
+      el.className = 'tab' + (t.id === activeTabId ? ' active' : '') + (t.pinned ? ' pinned' : '');
+      el.title = (t.pinned ? '📌 ' : '') + (t.title || t.url);
+      el.draggable = true;
+      el.ondragstart = (e) => {{ draggedTabId = t.id; e.dataTransfer.effectAllowed = 'move'; }};
+      el.ondragover = (e) => {{ e.preventDefault(); el.classList.add('drag-over'); }};
+      el.ondragleave = () => el.classList.remove('drag-over');
+      el.ondrop = (e) => {{
+        e.preventDefault();
+        el.classList.remove('drag-over');
+        if (draggedTabId && draggedTabId !== t.id) {{
+          api('POST', '/api/tabs/reorder', {{ from_id: draggedTabId, to_id: t.id }}).then(refresh);
+        }}
+        draggedTabId = 0;
+      }};
+      el.oncontextmenu = (e) => {{
+        e.preventDefault();
+        openTabMenu(t, e.clientX, e.clientY);
+      }};
       el.onclick = () => api('POST', '/api/tabs/switch', {{ id: t.id }}).then(refresh);
       el.onauxclick = (e) => {{
         if (e.button === 1) {{
@@ -493,8 +593,14 @@ function renderTabs(data) {{
 
   const shieldBtn = document.getElementById('shieldBtn');
   const on = !!data.shields_enabled;
-  shieldBtn.textContent = on ? '🛡 ON' : '🛡 OFF';
+  const blocked = data.ads_blocked || 0;
+  shieldBtn.textContent = on ? (blocked > 0 ? `🛡 ${{blocked}}` : '🛡 ON') : '🛡 OFF';
   shieldBtn.className = 'btn ' + (on ? 'shield-on' : 'shield-off');
+
+  const ramPill = document.getElementById('ramPill');
+  const ramMb = data.ram_mb || 0;
+  ramPill.textContent = ramMb > 0 ? `⚡ ${{ramMb}} MB` : '⚡ GPU';
+  ramPill.className = 'btn hud-pill' + (ramMb > 1800 ? ' ram-hot' : (ramMb > 1100 ? ' ram-warn' : ''));
 
   const dlBtn = document.getElementById('dlBtn');
   const dlLabel = document.getElementById('dlLabel');
@@ -566,9 +672,18 @@ function renderTabs(data) {{
   darkBtn.classList.toggle('active-accent', !!data.active_dark);
 
   const vol = typeof data.active_volume === 'number' ? data.active_volume : 100;
+  const spd = typeof data.active_speed === 'number' ? data.active_speed : 1.0;
   const volBtn = document.getElementById('volBtn');
-  volBtn.textContent = vol > 100 ? `🔊 ${{vol}}%` : (vol === 0 ? '🔇' : '🔊');
-  volBtn.classList.toggle('active-accent', vol > 100);
+  if (spd !== 1.0) {{
+    volBtn.textContent = `⚡ ${{spd}}x`;
+  }} else {{
+    volBtn.textContent = vol > 100 ? `🔊 ${{vol}}%` : (vol === 0 ? '🔇' : '🔊');
+  }}
+  volBtn.classList.toggle('active-accent', vol > 100 || spd !== 1.0);
+  document.getElementById('speedVal').textContent = `${{spd}}x`;
+  document.querySelectorAll('.speed-chip').forEach(ch => {{
+    ch.classList.toggle('active', Math.abs(Number(ch.dataset.s) - spd) < 0.01);
+  }});
   if (!document.getElementById('volPop').classList.contains('show')) {{
     document.getElementById('volSlider').value = vol;
     document.getElementById('volVal').textContent = `${{vol}}%`;
@@ -732,6 +847,8 @@ function closeOverlays() {{
   document.getElementById('suggestBox').classList.remove('show');
   document.getElementById('volPop').classList.remove('show');
   document.getElementById('dlPop').classList.remove('show');
+  document.getElementById('cmdPop').classList.remove('show');
+  document.getElementById('tabMenu').classList.remove('show');
   dlPopManual = false;
   suggestions = [];
   sugIdx = -1;
@@ -861,6 +978,98 @@ document.addEventListener('click', (e) => {{
 document.getElementById('addrInput').onfocus = function() {{
   this.select();
 }};
+
+document.getElementById('ramPill').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'home' }});
+
+document.querySelectorAll('.speed-chip').forEach(btn => {{
+  btn.onclick = () => {{
+    const rate = Number(btn.dataset.s);
+    document.getElementById('speedVal').textContent = `${{rate}}x`;
+    api('POST', '/api/tabs/speed', {{ rate }}).then(refresh);
+  }};
+}});
+
+function openTabMenu(tab, x, y) {{
+  closeOverlays();
+  tabMenuTarget = tab;
+  const menu = document.getElementById('tabMenu');
+  document.getElementById('tmPin').textContent = tab.pinned ? '📌 Unpin Tab' : '📌 Pin Tab';
+  document.getElementById('tmMute').textContent = tab.muted ? '🔊 Unmute Tab' : '🔇 Mute Tab';
+  menu.style.left = `${{Math.min(window.innerWidth - 180, Math.max(8, x))}}px`;
+  menu.style.top = `${{Math.max(36, y)}}px`;
+  menu.classList.add('show');
+  setOverlay(175);
+}}
+
+document.getElementById('tmPin').onclick = () => {{ if (tabMenuTarget) api('POST', '/api/tabs/pin', {{ id: tabMenuTarget.id }}).then(refresh); closeOverlays(); }};
+document.getElementById('tmDup').onclick = () => {{ if (tabMenuTarget) api('POST', '/api/tabs/duplicate', {{ id: tabMenuTarget.id }}).then(refresh); closeOverlays(); }};
+document.getElementById('tmMute').onclick = () => {{ if (tabMenuTarget) api('POST', '/api/tabs/mute', {{ id: tabMenuTarget.id }}).then(refresh); closeOverlays(); }};
+document.getElementById('tmCloseOthers').onclick = () => {{ if (tabMenuTarget) api('POST', '/api/tabs/close_others', {{ id: tabMenuTarget.id }}).then(refresh); closeOverlays(); }};
+document.getElementById('tmClose').onclick = () => {{ if (tabMenuTarget) api('POST', '/api/tabs/close', {{ id: tabMenuTarget.id }}).then(refresh); closeOverlays(); }};
+
+function buildCmdPool() {{
+  const pool = [];
+  latestTabsCache.forEach(t => pool.push({{ label: t.title || t.url, kind: 'Tab', run: () => api('POST', '/api/tabs/switch', {{ id: t.id }}) }}));
+  latestBookmarksCache.forEach(b => pool.push({{ label: b.title || b.url, kind: 'Bookmark', run: () => api('POST', '/api/tabs/new', {{ url: b.url, activate: true }}) }}));
+  pool.push(
+    {{ label: 'Watch xQc on Twitch', kind: 'Juicer', run: () => api('POST', '/api/tabs/new', {{ url: 'https://www.twitch.tv/xqc', activate: true }}) }},
+    {{ label: 'Watch xQc on Kick', kind: 'Juicer', run: () => api('POST', '/api/tabs/new', {{ url: 'https://kick.com/xqc', activate: true }}) }},
+    {{ label: 'Toggle Force Dark Mode', kind: 'Action', run: () => api('POST', '/api/tabs/dark', {{}}) }},
+    {{ label: 'Toggle Swarm Shields', kind: 'Action', run: () => api('POST', '/api/adblock/toggle', {{}}) }},
+    {{ label: 'Picture-in-Picture Video', kind: 'Action', run: () => api('POST', '/api/tabs/nav', {{ action: 'pip' }}) }},
+    {{ label: 'Open Downloads', kind: 'Action', run: () => api('POST', '/api/tabs/nav', {{ action: 'downloads' }}) }},
+    {{ label: 'Open History', kind: 'Action', run: () => api('POST', '/api/tabs/nav', {{ action: 'history' }}) }},
+    {{ label: 'Open Settings', kind: 'Action', run: () => api('POST', '/api/tabs/nav', {{ action: 'settings' }}) }},
+    {{ label: 'GPU Diagnostics (chrome://gpu)', kind: 'System', run: () => api('POST', '/api/tabs/new', {{ url: 'chrome://gpu', activate: true }}) }}
+  );
+  return pool;
+}}
+
+function renderCmdList() {{
+  const q = document.getElementById('cmdInput').value.trim().toLowerCase();
+  const pool = buildCmdPool();
+  cmdItems = (q ? pool.filter(x => x.label.toLowerCase().includes(q) || x.kind.toLowerCase().includes(q)) : pool).slice(0, 8);
+  if (cmdIdx >= cmdItems.length) cmdIdx = 0;
+  const list = document.getElementById('cmdList');
+  list.innerHTML = '';
+  cmdItems.forEach((item, i) => {{
+    const row = document.createElement('div');
+    row.className = 'cmd-row' + (i === cmdIdx ? ' sel' : '');
+    const lbl = document.createElement('span');
+    lbl.textContent = item.label;
+    lbl.style.overflow = 'hidden'; lbl.style.textOverflow = 'ellipsis'; lbl.style.whiteSpace = 'nowrap';
+    const kd = document.createElement('span');
+    kd.className = 'cmd-kind';
+    kd.textContent = item.kind;
+    row.append(lbl, kd);
+    row.onclick = () => {{ closeOverlays(); item.run(); setTimeout(refresh, 120); }};
+    list.appendChild(row);
+  }});
+  setOverlay(Math.min(315, cmdItems.length * 32 + 72));
+}}
+
+window.__swarmOpenCmd = () => {{
+  closeOverlays();
+  const pop = document.getElementById('cmdPop');
+  const inp = document.getElementById('cmdInput');
+  inp.value = '';
+  cmdIdx = 0;
+  pop.classList.add('show');
+  renderCmdList();
+  inp.focus();
+}};
+
+document.getElementById('cmdInput').addEventListener('input', () => {{ cmdIdx = 0; renderCmdList(); }});
+document.getElementById('cmdInput').addEventListener('keydown', (e) => {{
+  if (e.key === 'Escape') {{ e.preventDefault(); closeOverlays(); }}
+  else if (e.key === 'ArrowDown') {{ e.preventDefault(); cmdIdx = (cmdIdx + 1) % Math.max(1, cmdItems.length); renderCmdList(); }}
+  else if (e.key === 'ArrowUp') {{ e.preventDefault(); cmdIdx = (cmdIdx - 1 + Math.max(1, cmdItems.length)) % Math.max(1, cmdItems.length); renderCmdList(); }}
+  else if (e.key === 'Enter' && cmdItems[cmdIdx]) {{ e.preventDefault(); const fn = cmdItems[cmdIdx].run; closeOverlays(); fn(); setTimeout(refresh, 120); }}
+}});
+
+document.addEventListener('keydown', (e) => {{
+  if (e.key === 'Escape') closeOverlays();
+}});
 
 refresh();
 setInterval(refresh, 750);

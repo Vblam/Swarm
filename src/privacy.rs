@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use url::Url;
 
 const TRACKING_PARAMS: &[&str] = &[

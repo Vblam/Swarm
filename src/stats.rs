@@ -1,0 +1,131 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static ADS_BLOCKED: AtomicU64 = AtomicU64::new(0);
+static RAM_MB: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+pub fn inc_ads_blocked() {
+    ADS_BLOCKED.fetch_add(1, Ordering::Relaxed);
+}
+
+#[inline]
+pub fn ads_blocked() -> u64 {
+    ADS_BLOCKED.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub fn ram_mb() -> u64 {
+    RAM_MB.load(Ordering::Relaxed)
+}
+
+pub fn start_ram_monitor() {
+    std::thread::spawn(|| loop {
+        let mb = sample_swarm_ram_mb();
+        if mb > 0 {
+            RAM_MB.store(mb, Ordering::Relaxed);
+        }
+        std::thread::sleep(std::time::Duration::from_secs(3));
+    });
+}
+
+#[cfg(windows)]
+fn sample_swarm_ram_mb() -> u64 {
+    use std::ffi::c_void;
+
+    const TH32CS_SNAPPROCESS: u32 = 0x00000002;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const PROCESS_VM_READ: u32 = 0x0010;
+    const INVALID_HANDLE_VALUE: isize = -1;
+
+    #[repr(C)]
+    struct ProcessEntry32W {
+        dw_size: u32,
+        cnt_usage: u32,
+        th32_process_id: u32,
+        th32_default_heap_id: usize,
+        th32_module_id: u32,
+        cnt_threads: u32,
+        th32_parent_process_id: u32,
+        pc_pri_class_base: i32,
+        dw_flags: u32,
+        sz_exe_file: [u16; 260],
+    }
+
+    #[repr(C)]
+    struct ProcessMemoryCounters {
+        cb: u32,
+        page_fault_count: u32,
+        peak_working_set_size: usize,
+        working_set_size: usize,
+        quota_peak_paged_pool_usage: usize,
+        quota_paged_pool_usage: usize,
+        quota_peak_non_paged_pool_usage: usize,
+        quota_non_paged_pool_usage: usize,
+        pagefile_usage: usize,
+        peak_pagefile_usage: usize,
+    }
+
+    extern "system" {
+        fn CreateToolhelp32Snapshot(dwFlags: u32, th32ProcessID: u32) -> isize;
+        fn Process32FirstW(hSnapshot: isize, lppe: *mut ProcessEntry32W) -> i32;
+        fn Process32NextW(hSnapshot: isize, lppe: *mut ProcessEntry32W) -> i32;
+        fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: i32, dwProcessId: u32) -> isize;
+        fn K32GetProcessMemoryInfo(
+            process: isize,
+            ppsmem_counters: *mut ProcessMemoryCounters,
+            cb: u32,
+        ) -> i32;
+        fn CloseHandle(hObject: isize) -> i32;
+    }
+
+    let mut total_bytes: u64 = 0;
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE || snap == 0 {
+            return 0;
+        }
+        let mut entry: ProcessEntry32W = std::mem::zeroed();
+        entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
+        if Process32FirstW(snap, &mut entry) != 0 {
+            loop {
+                let len = entry
+                    .sz_exe_file
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.sz_exe_file.len());
+                let name = String::from_utf16_lossy(&entry.sz_exe_file[..len]).to_lowercase();
+                if name == "swarm.exe" {
+                    let hproc = OpenProcess(
+                        PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ,
+                        0,
+                        entry.th32_process_id,
+                    );
+                    if hproc != 0 {
+                        let mut pmc: ProcessMemoryCounters = std::mem::zeroed();
+                        pmc.cb = std::mem::size_of::<ProcessMemoryCounters>() as u32;
+                        if K32GetProcessMemoryInfo(
+                            hproc,
+                            &mut pmc,
+                            pmc.cb,
+                        ) != 0
+                        {
+                            total_bytes = total_bytes.saturating_add(pmc.working_set_size as u64);
+                        }
+                        let _ = CloseHandle(hproc);
+                    }
+                }
+                if Process32NextW(snap, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+        let _ = std::ptr::null::<c_void>();
+    }
+    total_bytes / (1024 * 1024)
+}
+
+#[cfg(not(windows))]
+fn sample_swarm_ram_mb() -> u64 {
+    0
+}

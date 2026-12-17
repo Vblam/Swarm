@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use crate::settings::data_dir;
 use std::fs;
 use std::path::PathBuf;

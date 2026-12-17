@@ -119,6 +119,7 @@ mod imp {
                     0x54 => Some(UiCommand::NewTab { url: None, activate: true }), // Ctrl+T
                     0x57 => Some(UiCommand::CloseActiveTab),           // Ctrl+W
                     0x4C => Some(UiCommand::FocusAddressBar),          // Ctrl+L
+                    0x4B => Some(UiCommand::OpenCommandPalette),       // Ctrl+K
                     0x52 => Some(UiCommand::Reload),                   // Ctrl+R
                     0x46 => Some(UiCommand::FindInPage),               // Ctrl+F
                     0x48 => Some(UiCommand::OpenHistory),              // Ctrl+H

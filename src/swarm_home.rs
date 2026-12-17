@@ -201,11 +201,22 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
   .xqc-pill.kick:hover {{ border-color: #53fc18; background: rgba(83,252,24,0.12); box-shadow: 0 0 14px rgba(83,252,24,0.25); }}
   .xqc-pill.yt:hover {{ border-color: #ef4444; background: rgba(239,68,68,0.14); }}
   .pill-dot {{ width: 7px; height: 7px; border-radius: 50%; }}
+  .hud-strip {{
+    display: grid; grid-template-columns: repeat(3, minmax(140px, 1fr)); gap: 10px;
+    width: min(640px, 100%); margin-top: 2px;
+  }}
+  .hud-card {{
+    background: rgba(145,70,255,0.08); border: 1px solid rgba(145,70,255,0.22);
+    border-radius: 12px; padding: 10px 14px; text-align: center;
+  }}
+  .hud-val {{ font-size: 18px; font-weight: 800; color: #f5f3ff; }}
+  .hud-val.green {{ color: #86efac; }}
+  .hud-lbl {{ font-size: 11px; color: var(--muted); margin-top: 2px; text-transform: uppercase; letter-spacing: 0.7px; }}
 </style>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><img class="brand-avatar" src="http://127.0.0.1:{port}/assets/logo.png?token={token}" alt="xQc">Swarm <span class="juicer-tag">JUICER</span> <span class="muted" id="verLabel">v0.4.2</span></div>
+    <div class="brand"><img class="brand-avatar" src="http://127.0.0.1:{port}/assets/logo.png?token={token}" alt="xQc">Swarm <span class="juicer-tag">JUICER</span> <span class="muted" id="verLabel">v0.5.0</span></div>
     <nav class="nav" id="nav">
       <button data-tab="home" class="active">Home</button>
       <button data-tab="shields">Shields</button>
@@ -242,6 +253,11 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
           <a class="xqc-pill yt" href="https://www.youtube.com/@xQcClips"><span class="pill-dot" style="background:#f97316"></span>xQc Clips</a>
           <a class="xqc-pill" href="https://www.reddit.com/r/xqcow/"><span class="pill-dot" style="background:#ff4500"></span>r/xqcow</a>
           <a class="xqc-pill" href="https://x.com/xQc"><span class="pill-dot" style="background:#e5e7eb"></span>@xQc</a>
+        </div>
+        <div class="hud-strip">
+          <div class="hud-card"><div class="hud-val green" id="hudAds">0</div><div class="hud-lbl">Ads Sniped</div></div>
+          <div class="hud-card"><div class="hud-val" id="hudRam">-- MB</div><div class="hud-lbl">Swarm RAM</div></div>
+          <div class="hud-card"><div class="hud-val" style="color:#c4b5fd">Ctrl+K</div><div class="hud-lbl">Command Palette</div></div>
         </div>
         <div class="tiles" id="tilesGrid"></div>
         <div class="inline">
@@ -567,6 +583,10 @@ async function loadState() {{
   try {{
     state = await api('GET', '/api/state');
     document.getElementById('verLabel').textContent = 'v' + state.version;
+    const hAds = document.getElementById('hudAds');
+    const hRam = document.getElementById('hudRam');
+    if (hAds) hAds.textContent = (state.ads_blocked || 0).toLocaleString();
+    if (hRam) hRam.textContent = state.ram_mb ? `${{state.ram_mb}} MB` : 'RTX GPU';
     const s = state.settings;
     searchBase = s.search_engine === 'google' ? 'https://www.google.com/search?q='
       : s.search_engine === 'brave' ? 'https://search.brave.com/search?q='

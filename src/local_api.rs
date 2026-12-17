@@ -29,6 +29,8 @@ pub struct TabSummary {
     pub muted: bool,
     pub has_audio: bool,
     pub volume: u32,
+    pub speed: f64,
+    pub pinned: bool,
     #[serde(skip)]
     pub hwnd: Option<isize>,
 }
@@ -71,7 +73,13 @@ pub enum UiCommand {
     BookmarkActive,
     ToggleMuteActive,
     ToggleForceDark,
+    OpenCommandPalette,
     SetActiveVolume { percent: u32 },
+    SetActiveSpeed { rate: f64 },
+    TogglePinTab { id: u64 },
+    DuplicateTab { id: u64 },
+    CloseOtherTabs { id: u64 },
+    ReorderTab { from_id: u64, to_id: u64 },
     NavigateActive { url: String },
     GoBack,
     GoForward,
@@ -112,6 +120,8 @@ struct StateResponse<'a> {
     tiles: &'a [QuickTile],
     history: Vec<crate::history::HistoryEntry>,
     downloads: &'a [DownloadEntry],
+    ads_blocked: u64,
+    ram_mb: u64,
     update_info: &'a Option<UpdateInfo>,
     update_status: &'a str,
 }
@@ -320,6 +330,12 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
                     .find(|t| t.id == st.active_tab_id)
                     .map(|t| t.volume)
                     .unwrap_or(100);
+                let active_speed = st
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == st.active_tab_id)
+                    .map(|t| t.speed)
+                    .unwrap_or(1.0);
                 let payload = serde_json::json!({
                     "active_id": st.active_tab_id,
                     "tabs": st.tabs,
@@ -333,6 +349,9 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
                     "recent_downloads": st.downloads.iter().take(4).collect::<Vec<_>>(),
                     "active_dark": active_dark,
                     "active_volume": active_volume,
+                    "active_speed": active_speed,
+                    "ads_blocked": crate::stats::ads_blocked(),
+                    "ram_mb": crate::stats::ram_mb(),
                     "has_update": st.update_info.is_some(),
                     "update_version": st.update_info.as_ref().map(|u| u.version.clone()),
                 });
@@ -508,6 +527,45 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
             send_response(&mut stream, "200 OK", &payload.to_string());
         }
 
+        ("POST", "/api/tabs/speed") => {
+            if let Some(r) = json_body.get("rate").and_then(|v| v.as_f64()) {
+                let clamped = r.clamp(0.25, 4.0);
+                dispatch_ui(&state, UiCommand::SetActiveSpeed { rate: clamped });
+            }
+            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+        }
+
+        ("POST", "/api/tabs/pin") => {
+            if let Some(id) = json_body.get("id").and_then(|v| v.as_u64()) {
+                dispatch_ui(&state, UiCommand::TogglePinTab { id });
+            }
+            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+        }
+
+        ("POST", "/api/tabs/duplicate") => {
+            if let Some(id) = json_body.get("id").and_then(|v| v.as_u64()) {
+                dispatch_ui(&state, UiCommand::DuplicateTab { id });
+            }
+            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+        }
+
+        ("POST", "/api/tabs/close_others") => {
+            if let Some(id) = json_body.get("id").and_then(|v| v.as_u64()) {
+                dispatch_ui(&state, UiCommand::CloseOtherTabs { id });
+            }
+            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+        }
+
+        ("POST", "/api/tabs/reorder") => {
+            if let (Some(from_id), Some(to_id)) = (
+                json_body.get("from_id").and_then(|v| v.as_u64()),
+                json_body.get("to_id").and_then(|v| v.as_u64()),
+            ) {
+                dispatch_ui(&state, UiCommand::ReorderTab { from_id, to_id });
+            }
+            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+        }
+
         ("POST", "/api/tabs/volume") => {
             let percent = json_body
                 .get("percent")
@@ -609,6 +667,8 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
                     tiles: &st.tiles,
                     history: hist,
                     downloads: &st.downloads,
+                    ads_blocked: crate::stats::ads_blocked(),
+                    ram_mb: crate::stats::ram_mb(),
                     update_info: &st.update_info,
                     update_status: &st.update_status,
                 };

@@ -22,6 +22,7 @@ mod newtab_tiles;
 mod privacy;
 mod session;
 mod settings;
+mod stats;
 mod swarm_home;
 mod updater;
 mod win_host;
@@ -233,6 +234,8 @@ fn spawn_tab_on_ui(rt: &SharedRuntime, url_opt: Option<String>, activate: bool) 
             muted: false,
             has_audio: false,
             volume: 100,
+            speed: 1.0,
+            pinned: false,
             hwnd: None,
         });
         if activate || st.active_tab_id == 0 {
@@ -576,6 +579,93 @@ wrap_task! {
                         }
                     }
                 }
+                UiCommand::OpenCommandPalette => {
+                    win_host::focus_chrome();
+                    let chrome = self.rt.registry.lock().ok().and_then(|r| r.chrome_browser.clone());
+                    if let Some(cb) = chrome {
+                        if let Some(frame) = cb.main_frame() {
+                            let js = CefString::from("window.__swarmOpenCmd && window.__swarmOpenCmd();");
+                            let u = CefString::from("swarm://open_cmd.js");
+                            frame.execute_java_script(Some(&js), Some(&u), 0);
+                        }
+                    }
+                }
+                UiCommand::SetActiveSpeed { rate } => {
+                    let r = *rate;
+                    if let Ok(mut st) = self.rt.app_state.lock() {
+                        let aid = st.active_tab_id;
+                        if let Some(t) = st.tabs.iter_mut().find(|t| t.id == aid) {
+                            t.speed = r;
+                        }
+                    }
+                    if let Some(b) = active_browser(&self.rt) {
+                        if let Some(frame) = b.main_frame() {
+                            let script = format!(
+                                "(() => {{ const r = {r:.2}; document.querySelectorAll('video,audio').forEach(m => {{ try {{ m.playbackRate = r; }} catch(_){{}} }}); window.__swarmSpeed = r; }})();"
+                            );
+                            let cs = CefString::from(script.as_str());
+                            let u = CefString::from("swarm://video_speed.js");
+                            frame.execute_java_script(Some(&cs), Some(&u), 0);
+                        }
+                    }
+                }
+                UiCommand::TogglePinTab { id } => {
+                    let target = *id;
+                    if let Ok(mut st) = self.rt.app_state.lock() {
+                        if let Some(pos) = st.tabs.iter().position(|t| t.id == target) {
+                            let next_pin = !st.tabs[pos].pinned;
+                            st.tabs[pos].pinned = next_pin;
+                            let tab = st.tabs.remove(pos);
+                            let insert_at = st.tabs.iter().take_while(|t| t.pinned).count();
+                            st.tabs.insert(insert_at, tab);
+                        }
+                    }
+                }
+                UiCommand::DuplicateTab { id } => {
+                    let dup_url = self
+                        .rt
+                        .app_state
+                        .lock()
+                        .ok()
+                        .and_then(|st| st.tabs.iter().find(|t| t.id == *id).map(|t| t.url.clone()));
+                    if let Some(u) = dup_url {
+                        spawn_tab_on_ui(&self.rt, Some(u), true);
+                    }
+                }
+                UiCommand::CloseOtherTabs { id } => {
+                    let keep = *id;
+                    let to_close: Vec<u64> = self
+                        .rt
+                        .app_state
+                        .lock()
+                        .ok()
+                        .map(|st| {
+                            st.tabs
+                                .iter()
+                                .filter(|t| t.id != keep && !t.pinned)
+                                .map(|t| t.id)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    for tid in to_close {
+                        close_tab_on_ui(&self.rt, tid);
+                    }
+                    switch_tab_on_ui(&self.rt, keep);
+                }
+                UiCommand::ReorderTab { from_id, to_id } => {
+                    let (f, t) = (*from_id, *to_id);
+                    if f != t {
+                        if let Ok(mut st) = self.rt.app_state.lock() {
+                            if let (Some(from_idx), Some(to_idx)) = (
+                                st.tabs.iter().position(|x| x.id == f),
+                                st.tabs.iter().position(|x| x.id == t),
+                            ) {
+                                let item = st.tabs.remove(from_idx);
+                                st.tabs.insert(to_idx, item);
+                            }
+                        }
+                    }
+                }
                 UiCommand::NavigateActive { url } => {
                     if let Some(b) = active_browser(&self.rt) {
                         if let Some(frame) = b.main_frame() {
@@ -662,6 +752,7 @@ wrap_resource_request_handler! {
                     && !engine.is_whitelisted(&source_url)
                     && (is_known_ad_url(&url) || engine.should_block(&url, &source_url, rt_str))
                 {
+                    stats::inc_ads_blocked();
                     return ReturnValue::CANCEL;
                 }
             }
@@ -1296,7 +1387,7 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            log_startup("CEF context initialized — creating Swarm v0.4.2 multi-tab host");
+            log_startup("CEF context initialized — creating Swarm v0.5.0 multi-tab host");
             let (show_bm, restore_sess, port, token) = self
                 .rt
                 .app_state
@@ -1435,7 +1526,7 @@ fn main() {
         std::process::exit(ret);
     }
 
-    log_startup("v0.4.2 main() browser process entered — initializing Swarm");
+    log_startup("v0.5.0 main() browser process entered — initializing Swarm");
 
     let user_settings = load_settings();
     let auto_check_updates = user_settings.auto_check_updates;
@@ -1521,6 +1612,7 @@ fn main() {
         }
     }
 
+    stats::start_ram_monitor();
     let api_port = local_api::start_local_api(app_state.clone());
     let home_url = {
         let token = app_state
@@ -1553,7 +1645,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.4.2 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.5.0 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),

@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use crate::settings::data_dir;
 use adblock::lists::{FilterSet, ParseOptions};
 use adblock::request::Request;
