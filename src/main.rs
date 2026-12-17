@@ -489,19 +489,6 @@ wrap_request_handler! {
             0
         }
 
-        fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
-            if !self.is_chrome {
-                // Destroy ONLY this tab's child HWND so CEF does not send WM_CLOSE to the main window
-                if let Some(b) = browser {
-                    if let Some(host) = b.host() {
-                        let hwnd = cef_hwnd_to_isize(host.window_handle());
-                        win_host::destroy_child_hwnd(hwnd);
-                    }
-                }
-                return 1;
-            }
-            0
-        }
     }
 }
 
@@ -583,6 +570,19 @@ wrap_life_span_handler! {
                     self.rt.clone(),
                 );
                 let _ = post_task(ThreadId::UI, Some(&mut task));
+                return 1;
+            }
+            0
+        }
+        fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
+            if !self.is_chrome {
+                // Destroy ONLY this tab's child HWND so CEF does not send WM_CLOSE to the main window
+                if let Some(b) = browser {
+                    if let Some(host) = b.host() {
+                        let hwnd = cef_hwnd_to_isize(host.window_handle());
+                        win_host::destroy_child_hwnd(hwnd);
+                    }
+                }
                 return 1;
             }
             0
