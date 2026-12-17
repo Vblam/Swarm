@@ -28,7 +28,7 @@ pub fn build_topbar_script(
     format!(
         r#"(() => {{
   if (window.top !== window.self) return;
-  if (location.protocol === 'file:') return;
+  if (location.protocol === 'file:' || location.hostname === '127.0.0.1') return;
   if (document.getElementById('__swarm_topbar__')) return;
 
   const API = "http://127.0.0.1:{port}";
@@ -37,16 +37,18 @@ pub fn build_topbar_script(
   const SEARCH = {search_js};
   let shieldsOn = {shields_on};
 
+  const openHome = (tab) => {{
+    window.location.href = tab ? `${{HOME}}#${{tab}}` : HOME;
+  }};
+
   const applyOffset = () => {{
     if (document.documentElement) {{
       document.documentElement.style.setProperty('scroll-padding-top', '44px', 'important');
     }}
-    if (document.body) {{
+    if (document.body && !document.body.dataset.__swarmPadded) {{
+      document.body.dataset.__swarmPadded = '1';
       const cur = parseFloat(getComputedStyle(document.body).marginTop || '0');
-      if (!document.body.dataset.__swarmPadded) {{
-        document.body.dataset.__swarmPadded = '1';
-        document.body.style.setProperty('margin-top', (cur + 42) + 'px', 'important');
-      }}
+      document.body.style.setProperty('margin-top', (cur + 42) + 'px', 'important');
     }}
   }};
 
@@ -72,7 +74,7 @@ pub fn build_topbar_script(
     'box-shadow:0 2px 10px rgba(0,0,0,0.35)'
   ].join(';');
 
-  const btnStyle = 'background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.08);color:#e5e7eb;height:28px;min-width:28px;padding:0 8px;border-radius:8px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:13px;line-height:1;';
+  const btnStyle = 'background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.10);color:#e5e7eb;height:28px;min-width:28px;padding:0 8px;border-radius:8px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:13px;line-height:1;user-select:none;';
 
   const mkBtn = (label, title, onClick) => {{
     const b = document.createElement('button');
@@ -80,16 +82,20 @@ pub fn build_topbar_script(
     b.textContent = label;
     b.title = title;
     b.style.cssText = btnStyle;
-    b.onmouseenter = () => {{ b.style.background = 'rgba(255,255,255,0.14)'; }};
+    b.onmouseenter = () => {{ b.style.background = 'rgba(255,255,255,0.16)'; }};
     b.onmouseleave = () => {{ b.style.background = 'rgba(255,255,255,0.06)'; }};
-    b.onclick = onClick;
+    b.addEventListener('click', (e) => {{
+      e.preventDefault();
+      e.stopPropagation();
+      onClick();
+    }}, true);
     return b;
   }};
 
   const backBtn = mkBtn('←', 'Back', () => history.back());
   const fwdBtn = mkBtn('→', 'Forward', () => history.forward());
   const relBtn = mkBtn('↻', 'Reload', () => location.reload());
-  const homeBtn = mkBtn('⌂', 'Swarm Home & Settings', () => {{ location.href = HOME; }});
+  const homeBtn = mkBtn('⌂', 'Swarm Home', () => openHome('home'));
 
   const form = document.createElement('form');
   form.style.cssText = 'flex:1;display:flex;align-items:center;margin:0 4px;';
@@ -98,28 +104,52 @@ pub fn build_topbar_script(
   input.value = location.href;
   input.placeholder = 'Search or type a URL...';
   input.style.cssText = 'width:100%;height:28px;padding:0 12px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.07);color:#f9fafb;font-size:12.5px;outline:none;box-sizing:border-box;';
+
+  const navigateInput = () => {{
+    const raw = input.value.trim();
+    if (!raw) return;
+    if (/^https?:\/\//i.test(raw)) window.location.href = raw;
+    else if (!raw.includes(' ') && raw.includes('.')) window.location.href = 'https://' + raw;
+    else window.location.href = SEARCH + encodeURIComponent(raw);
+  }};
+
+  // Prevent site hotkeys (Twitch/YouTube Space, F, M, K, /) from hijacking typing
+  ['keydown', 'keyup', 'keypress'].forEach(evt => {{
+    input.addEventListener(evt, (e) => {{
+      e.stopPropagation();
+      if (evt === 'keydown' && e.key === 'Enter') {{
+        e.preventDefault();
+        navigateInput();
+      }}
+      if (evt === 'keydown' && e.key === 'Escape') {{
+        input.value = location.href;
+        input.blur();
+      }}
+    }}, true);
+  }});
   input.onfocus = () => {{ input.style.borderColor = '#6366f1'; input.select(); }};
   input.onblur = () => {{ input.style.borderColor = 'rgba(255,255,255,0.14)'; }};
   form.onsubmit = (e) => {{
     e.preventDefault();
-    const raw = input.value.trim();
-    if (!raw) return;
-    if (/^https?:\/\//i.test(raw)) location.href = raw;
-    else if (!raw.includes(' ') && raw.includes('.')) location.href = 'https://' + raw;
-    else location.href = SEARCH + encodeURIComponent(raw);
+    e.stopPropagation();
+    navigateInput();
   }};
   form.appendChild(input);
 
   const bmBtn = mkBtn('★', 'Bookmark this page', async () => {{
     try {{
-      await fetch(`${{API}}/api/bookmarks/add?token=${{encodeURIComponent(TOKEN)}}`, {{
+      const r = await fetch(`${{API}}/api/bookmarks/add?token=${{encodeURIComponent(TOKEN)}}`, {{
         method: 'POST',
         headers: {{ 'Content-Type': 'application/json' }},
         body: JSON.stringify({{ title: document.title || location.hostname, url: location.href }})
       }});
+      if (!r.ok) throw new Error('status');
       bmBtn.style.color = '#fbbf24';
       setTimeout(() => {{ bmBtn.style.color = '#e5e7eb'; }}, 1200);
-    }} catch (_) {{}}
+    }} catch (_) {{
+      // Site CSP blocked localhost fetch — open Swarm Bookmarks directly
+      openHome('bookmarks');
+    }}
   }});
 
   const shieldBtn = mkBtn(shieldsOn ? '🛡 ON' : '🛡 OFF', 'Toggle Swarm Shields', async () => {{
@@ -129,27 +159,31 @@ pub fn build_topbar_script(
         headers: {{ 'Content-Type': 'application/json' }},
         body: '{{}}'
       }});
+      if (!r.ok) throw new Error('status');
       const d = await r.json();
       shieldsOn = !!d.enabled;
       shieldBtn.textContent = shieldsOn ? '🛡 ON' : '🛡 OFF';
       shieldBtn.style.borderColor = shieldsOn ? 'rgba(34,197,94,0.55)' : 'rgba(239,68,68,0.55)';
-    }} catch (_) {{}}
+    }} catch (_) {{
+      // Site CSP blocked localhost fetch — open Swarm Shields directly
+      openHome('shields');
+    }}
   }});
   shieldBtn.style.borderColor = shieldsOn ? 'rgba(34,197,94,0.55)' : 'rgba(239,68,68,0.55)';
 
-  const updBtn = mkBtn('Update', 'Update available — open Swarm Home', () => {{ location.href = HOME; }});
+  const updBtn = mkBtn('Update', 'Update available — open Swarm Updates', () => openHome('updates'));
   updBtn.style.display = '{upd_badge}';
   updBtn.style.background = '#6366f1';
   updBtn.style.borderColor = '#818cf8';
   updBtn.style.color = '#fff';
 
-  const setBtn = mkBtn('⚙', 'Swarm Settings', () => {{ location.href = HOME; }});
+  const setBtn = mkBtn('⚙', 'Swarm Settings', () => openHome('settings'));
 
   bar.append(backBtn, fwdBtn, relBtn, homeBtn, form, bmBtn, shieldBtn, updBtn, setBtn);
   document.documentElement.appendChild(bar);
   applyOffset();
 
-  // Keep address bar URL synced for SPAs (Twitch / YouTube / X)
+  // Keep bar attached & URL synced for SPAs (Twitch / YouTube / X)
   let lastUrl = location.href;
   setInterval(() => {{
     if (!document.getElementById('__swarm_topbar__') && document.documentElement) {{

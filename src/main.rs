@@ -305,7 +305,7 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            log_startup("CEF context initialized — creating Swarm v0.2.6 Alloy window");
+            log_startup("CEF context initialized — creating Swarm v0.2.7 Alloy window");
             let window_info = WindowInfo {
                 runtime_style: RuntimeStyle::ALLOY,
                 ..Default::default()
@@ -394,7 +394,7 @@ fn main() {
     let mut app = SwarmApp::new(user_settings.clone(), start_url.clone(), blocker);
 
     if std::env::args().len() <= 1 {
-        log_startup("v0.2.6 main() entered — api_hash called, running execute_process");
+        log_startup("v0.2.7 main() entered — api_hash called, running execute_process");
     }
     // Handle Chromium helper subprocesses (renderer / GPU / utility) — all run as swarm.exe
     let ret = execute_process(Some(main_args), Some(&mut app), std::ptr::null_mut());
@@ -433,7 +433,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.2.6 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.2.7 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),

@@ -76,6 +76,15 @@ fn parse_query_token(path_and_query: &str) -> (&str, Option<String>) {
     (path, token)
 }
 
+fn send_html(stream: &mut TcpStream, body: &str) {
+    let resp = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(resp.as_bytes());
+    let _ = stream.flush();
+}
+
 fn send_response(stream: &mut TcpStream, status: &str, body: &str) {
     let resp = format!(
         "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -155,6 +164,15 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
     let json_body: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
 
     match (method.as_str(), path) {
+        ("GET", "/home") => {
+            if let Ok(st) = state.lock() {
+                let html = swarm_home::render_home_html(&st.settings, st.port, &st.token);
+                send_html(&mut stream, &html);
+                return;
+            }
+            send_response(&mut stream, "500 Internal Server Error", r#"{"error":"state lock failed"}"#);
+        }
+
         ("GET", "/api/state") => {
             if let Ok(st) = state.lock() {
                 let hist = st.history.entries.iter().take(60).cloned().collect::<Vec<_>>();

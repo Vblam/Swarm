@@ -31,7 +31,7 @@ fn search_base(engine: &str) -> &'static str {
 
 /// Writes Swarm's interactive Control Center & Start Page to
 /// `%APPDATA%\SwarmBrowser\swarm_home.html` and returns its `file://` URL.
-pub fn write_home_page(settings: &BrowserSettings, port: u16, token: &str) -> String {
+pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> String {
     let (accent, accent_soft) = theme_accent(&settings.theme);
     let bg = bg_color(&settings.theme);
     let s_base = search_base(&settings.search_engine);
@@ -409,6 +409,13 @@ function renderHistory(items) {{
     del.onclick = async () => {{
       await api('POST', '/api/history/delete', {{ id: h.id }});
       loadState();
+(function() {{
+  const h = (location.hash || '').replace('#', '').toLowerCase();
+  if (h) {{
+    const btn = document.querySelector('#nav button[data-tab="' + h + '"]');
+    if (btn) btn.click();
+  }}
+}})();
     }};
     row.append(a, del); el.appendChild(row);
   }});
@@ -584,12 +591,17 @@ loadState();
 "#
     );
 
+    html
+}
+
+pub fn home_http_url(port: u16, token: &str) -> String {
+    format!("http://127.0.0.1:{port}/home?token={token}")
+}
+
+/// Writes Swarm's interactive Control Center to disk and returns its HTTP localhost URL.
+pub fn write_home_page(settings: &BrowserSettings, port: u16, token: &str) -> String {
+    let html = render_home_html(settings, port, token);
     let out_path: PathBuf = data_dir().join("swarm_home.html");
-    let _ = fs::write(&out_path, html);
-    let normalized = out_path.to_string_lossy().replace('\\', "/");
-    if normalized.starts_with('/') {
-        format!("file://{normalized}")
-    } else {
-        format!("file:///{normalized}")
-    }
+    let _ = fs::write(&out_path, &html);
+    home_http_url(port, token)
 }
