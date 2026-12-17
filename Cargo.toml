@@ -1,6 +1,6 @@
 [package]
 name = "swarm"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 description = "Swarm — minimalist, GPU-accelerated, low-RAM Windows browser in Rust with built-in 7TV and Adblock."
 authors = ["Swarm Browser"]

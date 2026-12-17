@@ -144,10 +144,17 @@ impl AdblockEngine {
     }}, 300);
   }};
 
+  const baseDomain = (hostname) => {{
+    const parts = (hostname || '').toLowerCase().split('.').filter(Boolean);
+    return parts.length >= 2 ? parts.slice(-2).join('.') : hostname.toLowerCase();
+  }};
+  const pageBase = baseDomain(host);
+
   const isBlocked = (u) => {{
     if (!u || typeof u !== 'string') return false;
     try {{
       const h = new URL(u, location.href).hostname.toLowerCase();
+      if (!h || h === host || baseDomain(h) === pageBase) return false;
       return VOLT_BLOCK.some(d => h === d || h.endsWith('.' + d));
     }} catch (_) {{ return false; }}
   }};
@@ -341,17 +348,36 @@ fn build_engine(raw: &str) -> Engine {
 }
 
 fn extract_blocked_domains(raw: &str) -> Vec<String> {
-    raw.lines()
-        .map(str::trim)
-        .filter_map(|line| {
-            let rest = line.strip_prefix("||")?;
-            let host = rest.split('^').next()?.split('/').next()?;
-            if host.is_empty() || host.contains('*') {
-                None
-            } else {
-                Some(host.to_lowercase())
+    let mut out = Vec::new();
+    for line in raw.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('!') || line.starts_with("@@") {
+            continue;
+        }
+        // Only extract pure domain-wide rules like `||ads.example.com^`
+        // Ignore path rules (`||site.com/ads.js`) and modifier rules (`$third-party`, `$domain=`, `$popup`, etc.)
+        // so the JS blocker never over-blocks whole sites or video CDNs.
+        let Some(rest) = line.strip_prefix("||") else {
+            continue;
+        };
+        let Some(domain) = rest.strip_suffix('^') else {
+            continue;
+        };
+        if domain.is_empty()
+            || domain.contains('/')
+            || domain.contains('$')
+            || domain.contains('*')
+            || domain.contains('?')
+            || !domain.contains('.')
+        {
+            continue;
+        }
+        let lower = domain.to_lowercase();
+        if !out.contains(&lower) {
+            out.push(lower);
+            if out.len() >= 1500 {
+                break;
             }
-        })
-        .take(1500)
-        .collect()
+        }
+    }
+    out
 }

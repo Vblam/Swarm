@@ -3,7 +3,7 @@
 ; Automatically closes & cleans up previous versions (including old volt-browser.exe)
 
 #define MyAppName "Swarm"
-#define MyAppVersion "0.1.4"
+#define MyAppVersion "0.1.5"
 #define MyAppPublisher "Swarm Browser"
 #define MyAppExeName "swarm.exe"
 
