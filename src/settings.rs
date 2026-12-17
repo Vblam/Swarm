@@ -46,8 +46,8 @@ impl Default for BrowserSettings {
 
         Self {
             gpu_backend: "d3d11".to_string(),
-            renderer_process_limit: 2,
-            js_heap_limit_mb: 256,
+            renderer_process_limit: 4,
+            js_heap_limit_mb: 768,
             hardware_video_decode: true,
             tab_sleep_minutes: 5,
             enable_adblock: true,
@@ -118,6 +118,8 @@ pub fn resolve_input_to_url(raw: &str, search_engine: &str) -> String {
         return "swarm://newtab".to_string();
     }
     if trimmed.starts_with("swarm://")
+        || trimmed.starts_with("chrome://")
+        || trimmed.starts_with("about:")
         || trimmed.starts_with("http://")
         || trimmed.starts_with("https://")
         || trimmed.starts_with("file://")

@@ -36,15 +36,15 @@ mod imp {
         VK_OEM_PLUS, VK_RIGHT, VK_SHIFT, VK_TAB,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect,
-        GetWindowLongW, GetWindowRect, LoadCursorW, LoadImageW, MoveWindow, RegisterClassW,
-        SendMessageW, SetForegroundWindow, SetWindowLongW, SetWindowPos, SetWindowsHookExW,
-        ShowWindow, CW_USEDEFAULT,
-        GWL_STYLE, HHOOK, ICON_BIG, ICON_SMALL, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE,
-        LR_LOADFROMFILE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER,
-        SW_HIDE, SW_RESTORE, SW_SHOW,
-        WH_KEYBOARD, WM_DESTROY, WM_SETICON, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN,
-        WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        BringWindowToTop, CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow,
+        GetClientRect, GetWindowLongW, GetWindowRect, IsIconic, LoadCursorW, LoadImageW,
+        MoveWindow, RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowLongW,
+        SetWindowPos, SetWindowsHookExW, ShowWindow, CW_USEDEFAULT, GWL_STYLE, HHOOK,
+        HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE,
+        LR_LOADFROMFILE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+        SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOW, WH_KEYBOARD,
+        WM_DESTROY, WM_SETICON, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+        WS_VISIBLE,
     };
 
     static KEY_HOOK: AtomicIsize = AtomicIsize::new(0);
@@ -413,9 +413,31 @@ mod imp {
     pub fn bring_to_front() {
         let parent = PARENT_HWND.load(Ordering::SeqCst);
         if parent != 0 {
+            let hwnd = parent as HWND;
             unsafe {
-                ShowWindow(parent as HWND, SW_RESTORE);
-                SetForegroundWindow(parent as HWND);
+                if IsIconic(hwnd) != 0 {
+                    ShowWindow(hwnd, SW_RESTORE);
+                }
+                SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                );
+                SetWindowPos(
+                    hwnd,
+                    HWND_NOTOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                );
+                BringWindowToTop(hwnd);
+                SetForegroundWindow(hwnd);
             }
         }
     }

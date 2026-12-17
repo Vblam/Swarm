@@ -10,7 +10,7 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     };
 
     let proc_limit = settings.renderer_process_limit.clamp(2, 8);
-    let js_heap = settings.js_heap_limit_mb.clamp(256, 2048);
+    let js_heap = settings.js_heap_limit_mb.clamp(512, 2048);
 
     // Clean Windows D3D11 hardware GPU acceleration & video decode
     cmd.append_switch(Some(&CefString::from("ignore-gpu-blocklist")));
@@ -39,11 +39,10 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     );
     cmd.append_switch_with_value(
         Some(&CefString::from("js-flags")),
-        Some(&CefString::from(format!("--max-old-space-size={js_heap} --optimize-for-size").as_str())),
+        Some(&CefString::from(format!("--max-old-space-size={js_heap}").as_str())),
     );
     cmd.append_switch_with_value(Some(&CefString::from("disk-cache-size")), Some(&CefString::from("134217728")));
     cmd.append_switch_with_value(Some(&CefString::from("media-cache-size")), Some(&CefString::from("134217728")));
-    cmd.append_switch(Some(&CefString::from("aggressive-cache-discard")));
 
     // Strip unused Chromium background services
     cmd.append_switch(Some(&CefString::from("disable-background-networking")));
