@@ -275,6 +275,29 @@ fn spawn_tab_on_ui(rt: &SharedRuntime, url_opt: Option<String>, activate: bool) 
     persist_session(&rt.app_state);
 }
 
+fn focus_active_browser(rt: &SharedRuntime) {
+    win_host::focus_active_tab();
+    if let Some(b) = active_browser(rt) {
+        if let Some(host) = b.host() {
+            host.set_focus(1);
+        }
+    }
+}
+
+fn sync_hidden_tabs(rt: &SharedRuntime, active_id: u64) {
+    let list: Vec<(u64, Browser)> = rt
+        .registry
+        .lock()
+        .ok()
+        .map(|r| r.tabs.iter().map(|(&k, v)| (k, v.clone())).collect())
+        .unwrap_or_default();
+    for (tid, b) in list {
+        if let Some(host) = b.host() {
+            host.was_hidden(if tid == active_id { 0 } else { 1 });
+        }
+    }
+}
+
 fn switch_tab_on_ui(rt: &SharedRuntime, id: u64) {
     let target_hwnd = {
         let Ok(mut st) = rt.app_state.lock() else { return };
@@ -289,6 +312,8 @@ fn switch_tab_on_ui(rt: &SharedRuntime, id: u64) {
     if let Some(hwnd) = target_hwnd {
         win_host::show_active_tab(hwnd);
     }
+    sync_hidden_tabs(rt, id);
+    focus_active_browser(rt);
     persist_session(&rt.app_state);
 }
 
@@ -683,6 +708,7 @@ wrap_task! {
                             frame.load_url(Some(&cs));
                         }
                     }
+                    focus_active_browser(&self.rt);
                 }
                 UiCommand::GoBack => {
                     if let Some(b) = active_browser(&self.rt) {
@@ -993,7 +1019,7 @@ wrap_display_handler! {
 
         fn on_fullscreen_mode_change(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             fullscreen: i32,
         ) {
             if self.is_chrome {
@@ -1001,6 +1027,12 @@ wrap_display_handler! {
             }
             let entering = fullscreen != 0;
             win_host::set_fullscreen(entering, entering);
+            win_host::focus_active_tab();
+            if let Some(b) = browser {
+                if let Some(host) = b.host() {
+                    host.set_focus(1);
+                }
+            }
         }
     }
 }
@@ -1104,6 +1136,10 @@ wrap_load_handler! {
             if url.starts_with("http://127.0.0.1:") {
                 return;
             }
+
+            let vk_cs = CefString::from(privacy::VIDEO_KEYS_SCRIPT);
+            let vk_url = CefString::from("swarm://video_keys.js");
+            frame.execute_java_script(Some(&vk_cs), Some(&vk_url), 0);
 
             let settings = match self.rt.app_state.lock() {
                 Ok(st) => st.settings.clone(),

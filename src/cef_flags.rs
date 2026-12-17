@@ -9,8 +9,9 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
         _ => "d3d11",
     };
 
-    let proc_limit = settings.renderer_process_limit.clamp(2, 8);
-    let js_heap = settings.js_heap_limit_mb.clamp(512, 2048);
+    // Tighter renderer cap & V8 heap to slash RAM while keeping GPU 100% fast
+    let proc_limit = settings.renderer_process_limit.clamp(2, 4);
+    let js_heap = settings.js_heap_limit_mb.clamp(256, 512);
 
     // Clean Windows D3D11 hardware GPU acceleration & video decode
     cmd.append_switch(Some(&CefString::from("ignore-gpu-blocklist")));
@@ -31,20 +32,23 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
         );
     }
 
-    // Aggressive RAM / cache limits
+    // Aggressive RAM / process / cache limits
     cmd.append_switch(Some(&CefString::from("process-per-site")));
+    cmd.append_switch(Some(&CefString::from("disable-site-isolation-trials")));
     cmd.append_switch_with_value(
         Some(&CefString::from("renderer-process-limit")),
         Some(&CefString::from(proc_limit.to_string().as_str())),
     );
     cmd.append_switch_with_value(
         Some(&CefString::from("js-flags")),
-        Some(&CefString::from(format!("--max-old-space-size={js_heap}").as_str())),
+        Some(&CefString::from(
+            format!("--max-old-space-size={js_heap} --optimize-for-size").as_str(),
+        )),
     );
-    cmd.append_switch_with_value(Some(&CefString::from("disk-cache-size")), Some(&CefString::from("134217728")));
-    cmd.append_switch_with_value(Some(&CefString::from("media-cache-size")), Some(&CefString::from("134217728")));
+    cmd.append_switch_with_value(Some(&CefString::from("disk-cache-size")), Some(&CefString::from("67108864")));
+    cmd.append_switch_with_value(Some(&CefString::from("media-cache-size")), Some(&CefString::from("33554432")));
 
-    // Strip unused Chromium background services
+    // Strip unused Chromium background services & RAM-hoarding caches (BFCache, Prerender2)
     cmd.append_switch(Some(&CefString::from("disable-background-networking")));
     cmd.append_switch(Some(&CefString::from("disable-component-update")));
     cmd.append_switch(Some(&CefString::from("disable-default-apps")));
@@ -56,7 +60,9 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     cmd.append_switch_with_value(Some(&CefString::from("disable-blink-features")), Some(&CefString::from("AutomationControlled")));
     cmd.append_switch_with_value(
         Some(&CefString::from("disable-features")),
-        Some(&CefString::from("Translate,OptimizationGuideModelDownloading,MediaRouter,AutofillServerCommunication,InterestFeedContentSuggestions,PrivacySandboxSettings4")),
+        Some(&CefString::from(
+            "Translate,OptimizationGuideModelDownloading,OptimizationHints,MediaRouter,AutofillServerCommunication,InterestFeedContentSuggestions,PrivacySandboxSettings4,BackForwardCache,Prerender2,Spellcheck",
+        )),
     );
 
     if settings.disable_background_throttling {

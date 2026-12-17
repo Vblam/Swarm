@@ -454,6 +454,15 @@ mod imp {
         }
     }
 
+    pub fn focus_active_tab() {
+        let active = ACTIVE_TAB_HWND.load(Ordering::SeqCst);
+        if active != 0 {
+            unsafe {
+                SetFocus(active as HWND);
+            }
+        }
+    }
+
     pub fn destroy_child_hwnd(hwnd: isize) {
         if hwnd != 0 {
             let _ = ACTIVE_TAB_HWND.compare_exchange(hwnd, 0, Ordering::SeqCst, Ordering::SeqCst);
@@ -483,6 +492,7 @@ mod imp {
             unsafe {
                 MoveWindow(hwnd as HWND, 0, ch, w, (h - ch).max(1), 1);
                 ShowWindow(hwnd as HWND, SW_SHOW);
+                SetFocus(hwnd as HWND);
             }
         }
     }
@@ -499,6 +509,7 @@ mod imp {
     pub fn toggle_fullscreen() {}
     pub fn bring_to_front() {}
     pub fn focus_chrome() {}
+    pub fn focus_active_tab() {}
     pub fn destroy_child_hwnd(_hwnd: isize) {}
     pub fn hide_hwnd(_hwnd: isize) {}
     pub fn show_active_tab(_hwnd: isize) {}

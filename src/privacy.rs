@@ -780,3 +780,56 @@ pub const AUDIO_DETECT_SCRIPT: &str = r#"(() => {
 
   setInterval(check, 650);
 })();"#;
+
+pub const VIDEO_KEYS_SCRIPT: &str = r#"(() => {
+  if (window.__swarmVideoKeysHooked) return;
+  window.__swarmVideoKeysHooked = true;
+  document.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    const code = e.code;
+    if (code !== 'Space' && code !== 'KeyK' && code !== 'KeyM') return;
+
+    const host = (location.hostname || '').toLowerCase();
+    // YouTube & Twitch handle K/Space/M natively once the page/player has focus
+    if (host.includes('youtube.com')) {
+      const player = document.getElementById('movie_player');
+      const active = document.activeElement;
+      if (player && (!active || active === document.body || active === document.documentElement)) {
+        // If Space pressed on body, prevent page scroll and toggle video directly
+        if (code === 'Space') {
+          const v = player.querySelector('video');
+          if (v) {
+            e.preventDefault();
+            if (v.paused) v.play().catch(() => {}); else v.pause();
+          }
+        }
+      }
+      return;
+    }
+    if (host.includes('twitch.tv')) return;
+
+    const vids = Array.from(document.querySelectorAll('video')).filter(v => {
+      const r = v.getBoundingClientRect();
+      return r.width > 80 && r.height > 60;
+    });
+    if (!vids.length) return;
+    vids.sort((a, b) => {
+      const ap = !a.paused ? 1 : 0;
+      const bp = !b.paused ? 1 : 0;
+      if (ap !== bp) return bp - ap;
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      return (rb.width * rb.height) - (ra.width * ra.height);
+    });
+    const v = vids[0];
+    if (code === 'Space' || code === 'KeyK') {
+      e.preventDefault();
+      if (v.paused) v.play().catch(() => {}); else v.pause();
+    } else if (code === 'KeyM') {
+      e.preventDefault();
+      v.muted = !v.muted;
+    }
+  }, false);
+})();"#;
