@@ -1,0 +1,330 @@
+use crate::settings::data_dir;
+use adblock::lists::{FilterSet, ParseOptions};
+use adblock::request::Request;
+use adblock::Engine;
+use std::cell::{Cell, RefCell};
+use std::fs;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+const DEFAULT_FILTERS: &str = include_str!("../assets/default_filters.txt");
+
+#[derive(Clone)]
+pub struct AdblockEngine {
+    engine: Rc<RefCell<Engine>>,
+    blocked_count: Rc<Cell<u64>>,
+    filter_path: PathBuf,
+    rule_count: Rc<Cell<usize>>,
+}
+
+impl AdblockEngine {
+    pub fn load() -> Self {
+        let filter_path = data_dir().join("filters.txt");
+        let rules_text = fs::read_to_string(&filter_path)
+            .ok()
+            .filter(|s| !s.contains("sentry.io") && !s.contains("usher.ttvnw.net"))
+            .unwrap_or_else(|| {
+                let _ = fs::write(&filter_path, DEFAULT_FILTERS);
+                DEFAULT_FILTERS.to_string()
+            });
+
+        let rules = count_rules(&rules_text);
+        let engine = build_engine(&rules_text);
+        Self {
+            engine: Rc::new(RefCell::new(engine)),
+            blocked_count: Rc::new(Cell::new(0)),
+            filter_path,
+            rule_count: Rc::new(Cell::new(rules)),
+        }
+    }
+
+    pub fn should_block(&self, url: &str, source_url: &str, request_type: &str) -> bool {
+        if url.starts_with("swarm://")
+            || url.starts_with("http://swarm.localhost")
+            || url.starts_with("https://swarm.localhost")
+            || url.starts_with("data:")
+            || url.starts_with("about:")
+        {
+            return false;
+        }
+        let Ok(req) = Request::new(url, source_url, request_type, "GET") else {
+            return false;
+        };
+        let res = self.engine.borrow().check_network_request(&req);
+        let matched = res.filter.is_some() && res.exception.is_none();
+        if matched {
+            self.blocked_count.set(self.blocked_count.get() + 1);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn record_blocked(&self, count: u64) {
+        self.blocked_count.set(self.blocked_count.get().saturating_add(count));
+    }
+
+    pub fn rule_count(&self) -> usize {
+        self.rule_count.get()
+    }
+
+    /// Active cosmetic ad remover + third-party ad script/iframe blocker + YouTube ad skipper.
+    /// Leaves Twitch/Kick internal API fetch calls untouched while still blocking external ad tags
+    /// and counting every blocked ad element live in the toolbar shield badge.
+    pub fn build_page_script(&self) -> String {
+        let mut blocked_domains = extract_blocked_domains(DEFAULT_FILTERS);
+        for extra in [
+            "doubleclick.net",
+            "googlesyndication.com",
+            "googleadservices.com",
+            "googletagservices.com",
+            "google-analytics.com",
+            "googletagmanager.com",
+            "amazon-adsystem.com",
+            "scorecardresearch.com",
+            "hotjar.com",
+            "clarity.ms",
+            "bat.bing.com",
+            "analytics.tiktok.com",
+            "criteo.com",
+            "outbrain.com",
+            "taboola.com",
+            "pubmatic.com",
+            "rubiconproject.com",
+            "adnxs.com",
+            "adsrvr.org",
+            "moatads.com",
+            "media.net",
+            "popads.net",
+            "popcash.net",
+            "propellerads.com",
+        ] {
+            if !blocked_domains.iter().any(|d| d == extra) {
+                blocked_domains.push(extra.to_string());
+            }
+        }
+        let domains_json = serde_json::to_string(&blocked_domains).unwrap_or_else(|_| "[]".into());
+        format!(
+            r#"(() => {{
+  if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
+  if (window.__voltAdblockInit) return;
+  window.__voltAdblockInit = true;
+
+  const host = (location.hostname || '').toLowerCase();
+  const isTwitch = host.includes('twitch.tv');
+  const isKick = host.includes('kick.com');
+  const isYouTube = host.includes('youtube.com');
+  const isStrictAuth = host.includes('x.com') || host.includes('twitter.com')
+    || host.includes('accounts.google.com') || host.includes('appleid.apple.com')
+    || host.includes('login.live.com');
+  if (isStrictAuth) return;
+  const VOLT_BLOCK = {domains_json};
+  const CSS_TEXT = `.adsbygoogle,.ad-banner,.ad-container,.ad-slot,.ad-wrapper,[id^="google_ads_"],[data-ad-slot],[aria-label="Advertisement"],ytd-display-ad-renderer,ytd-promoted-sparkles-web-renderer,ytd-ad-slot-renderer,ytd-banner-promo-renderer,ytd-in-feed-ad-layout-renderer,.companion-ad-container,.ytp-ad-overlay-container{{display:none!important;}}`;
+
+  let adblockEnabled = true;
+  let pendingHits = 0;
+  let flushTimer = null;
+
+  const reportHit = (n = 1) => {{
+    if (!adblockEnabled || n <= 0) return;
+    pendingHits += n;
+    if (flushTimer) return;
+    flushTimer = setTimeout(() => {{
+      const count = pendingHits;
+      pendingHits = 0;
+      flushTimer = null;
+      try {{
+        if (window.ipc && count > 0) {{
+          window.ipc.postMessage(JSON.stringify({{ cmd: 'ad_blocked', count }}));
+        }}
+      }} catch (_) {{}}
+    }}, 300);
+  }};
+
+  const isBlocked = (u) => {{
+    if (!u || typeof u !== 'string') return false;
+    try {{
+      const h = new URL(u, location.href).hostname.toLowerCase();
+      return VOLT_BLOCK.some(d => h === d || h.endsWith('.' + d));
+    }} catch (_) {{ return false; }}
+  }};
+
+  const injectCss = () => {{
+    const parent = document.head || document.documentElement;
+    if (!parent || document.getElementById('volt-adblock-css')) return;
+    const s = document.createElement('style');
+    s.id = 'volt-adblock-css';
+    s.textContent = CSS_TEXT;
+    parent.appendChild(s);
+  }};
+
+  const removeCss = () => {{
+    const el = document.getElementById('volt-adblock-css');
+    if (el) el.remove();
+  }};
+
+  window.__voltSetAdblock = (enabled) => {{
+    adblockEnabled = !!enabled;
+    if (adblockEnabled) {{ injectCss(); sweepNode(document); }}
+    else removeCss();
+  }};
+
+  const AD_NODE_SEL = '.adsbygoogle,[id^="google_ads_"],[data-ad-slot],ytd-display-ad-renderer,ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-sparkles-web-renderer';
+
+  const sweepNode = (root) => {{
+    if (!adblockEnabled || !root || !root.querySelectorAll) return;
+    let hits = 0;
+    root.querySelectorAll('iframe[src], script[src], img[src]').forEach(el => {{
+      if (el.dataset && el.dataset.voltBlk) return;
+      const src = el.getAttribute('src');
+      if (isBlocked(src)) {{
+        if (el.dataset) el.dataset.voltBlk = '1';
+        el.remove();
+        hits++;
+      }}
+    }});
+    root.querySelectorAll(AD_NODE_SEL).forEach(el => {{
+      if (el.dataset && el.dataset.voltBlk) return;
+      if (el.dataset) el.dataset.voltBlk = '1';
+      el.style.setProperty('display', 'none', 'important');
+      hits++;
+    }});
+    if (hits > 0) reportHit(hits);
+  }};
+
+  // YouTube smart ad skipper
+  const startYouTubeSkipper = () => {{
+    if (!isYouTube) return;
+    setInterval(() => {{
+      if (!adblockEnabled) return;
+      const skipBtn = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button');
+      if (skipBtn) {{ skipBtn.click(); reportHit(1); }}
+      const player = document.querySelector('.html5-video-player.ad-showing');
+      const video = document.querySelector('video');
+      if (player && video && isFinite(video.duration) && video.duration > 0) {{
+        video.currentTime = video.duration;
+        reportHit(1);
+      }}
+    }}, 500);
+  }};
+
+  // Count third-party ad/tracker resource requests observed by PerformanceObserver
+  try {{
+    const seen = new Set();
+    const po = new PerformanceObserver(list => {{
+      if (!adblockEnabled) return;
+      let hits = 0;
+      for (const entry of list.getEntries()) {{
+        if (entry.name && !seen.has(entry.name) && isBlocked(entry.name)) {{
+          seen.add(entry.name);
+          hits++;
+        }}
+      }}
+      if (hits > 0) reportHit(hits);
+    }});
+    po.observe({{ type: 'resource', buffered: true }});
+  }} catch (_) {{}}
+
+  const start = () => {{
+    injectCss();
+    sweepNode(document);
+    startYouTubeSkipper();
+    const obs = new MutationObserver(mutations => {{
+      if (!adblockEnabled) return;
+      for (const m of mutations) {{
+        for (const n of m.addedNodes) {{
+          if (n.nodeType !== 1) continue;
+          if ((n.tagName === 'SCRIPT' || n.tagName === 'IFRAME' || n.tagName === 'IMG') && isBlocked(n.getAttribute && n.getAttribute('src'))) {{
+            n.remove();
+            reportHit(1);
+          }} else {{
+            sweepNode(n);
+          }}
+        }}
+      }}
+    }});
+    obs.observe(document.documentElement, {{ childList: true, subtree: true }});
+  }};
+
+  if (document.readyState === 'loading') {{
+    injectCss();
+    document.addEventListener('DOMContentLoaded', start, {{ once: true }});
+  }} else {{
+    start();
+  }}
+
+  // Do NOT override window.fetch on streaming or OAuth/login domains so logins & streams never break
+  const skipFetchOverride = isTwitch || isKick || isYouTube
+    || host.includes('x.com') || host.includes('twitter.com')
+    || host.includes('google.com') || host.includes('appleid.apple.com')
+    || host.includes('login.live.com') || host.includes('discord.com');
+  if (skipFetchOverride) return;
+
+  const _fetch = window.fetch;
+  if (typeof _fetch === 'function') {{
+    window.fetch = function(input, init) {{
+      const url = typeof input === 'string' ? input : (input && input.url) || '';
+      if (adblockEnabled && url && isBlocked(url)) {{
+        reportHit(1);
+        return Promise.resolve(new Response('{{}}', {{
+          status: 200,
+          headers: {{ 'Content-Type': 'application/json' }}
+        }}));
+      }}
+      return _fetch.apply(this, arguments);
+    }};
+  }}
+}})();"#
+        )
+    }
+
+    pub fn apply_remote_rules(&self, remote_rules: &str, source_url: &str) -> usize {
+        let combined = format!("{DEFAULT_FILTERS}\n\n! Remote list ({source_url})\n{remote_rules}");
+        let _ = fs::write(&self.filter_path, &combined);
+        let rules = count_rules(&combined);
+        *self.engine.borrow_mut() = build_engine(&combined);
+        self.rule_count.set(rules);
+        rules
+    }
+
+    pub fn blocked_total(&self) -> u64 {
+        self.blocked_count.get()
+    }
+}
+
+pub fn fetch_remote_filters(url: &str) -> Result<String, String> {
+    let resp = ureq::get(url)
+        .set("User-Agent", "SwarmBrowser/0.1")
+        .call()
+        .map_err(|e| format!("Failed to fetch filter list: {e}"))?;
+    resp.into_string()
+        .map_err(|e| format!("Failed to read filter list: {e}"))
+}
+
+fn count_rules(raw: &str) -> usize {
+    raw.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('!'))
+        .count()
+}
+
+fn build_engine(raw: &str) -> Engine {
+    let mut filter_set = FilterSet::new(false);
+    filter_set.add_filter_list(raw.to_string(), ParseOptions::default());
+    Engine::new_with_filter_set(filter_set)
+}
+
+fn extract_blocked_domains(raw: &str) -> Vec<String> {
+    raw.lines()
+        .map(str::trim)
+        .filter_map(|line| {
+            let rest = line.strip_prefix("||")?;
+            let host = rest.split('^').next()?.split('/').next()?;
+            if host.is_empty() || host.contains('*') {
+                None
+            } else {
+                Some(host.to_lowercase())
+            }
+        })
+        .collect()
+}

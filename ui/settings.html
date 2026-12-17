@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Settings</title>
+<style>/*__VOLT_CSS__*/</style>
+<style>
+  .section-label {
+    font-size: 11.5px;
+    font-weight: 650;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin: 22px 0 8px 2px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  .row:last-child { border-bottom: none; }
+  .row-label { font-size: 13px; font-weight: 550; }
+  .row-desc { font-size: 11.5px; color: var(--text-dim); margin-top: 2px; }
+  select.input, input.compact {
+    width: auto;
+    min-width: 170px;
+    padding: 6px 10px;
+    font-size: 12.5px;
+  }
+  .switch {
+    position: relative;
+    width: 38px; height: 22px;
+    background: #0d111a;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 140ms ease, border-color 140ms ease;
+  }
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 2px; left: 2px;
+    width: 16px; height: 16px;
+    border-radius: 50%;
+    background: var(--text-muted);
+    transition: transform 140ms ease, background 140ms ease;
+  }
+  .switch.on { background: var(--accent); border-color: rgba(129, 140, 248, 0.7); }
+  .switch.on::after { transform: translateX(16px); background: #fff; }
+  .status-pill {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ok);
+    opacity: 0;
+    transition: opacity 180ms ease;
+  }
+  .status-pill.show { opacity: 1; }
+  .status-pill.err { color: var(--danger); }
+  .status-pill.warn { color: var(--warn); }
+  .modal-bg {
+    display: none; position: fixed; inset: 0;
+    background: rgba(0,0,0,0.6); z-index: 99; place-items: center;
+  }
+  .modal-bg.open { display: grid; }
+  .modal-card {
+    width: 360px; background: var(--surface);
+    border: 1px solid var(--border-strong); border-radius: 14px;
+    padding: 20px; display: flex; flex-direction: column; gap: 12px;
+    box-shadow: 0 20px 56px rgba(0,0,0,0.55);
+  }
+  .chk-row { display: flex; align-items: center; gap: 9px; font-size: 13px; cursor: pointer; }
+  .stats-line {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    margin-top: 6px;
+  }
+</style>
+</head>
+<body>
+  <div class="page">
+    <div class="page-header">
+      <div>
+        <div class="page-title">Settings</div>
+        <div class="page-sub">Changes save directly to <span class="mono" id="cfgPath">settings.json</span></div>
+      </div>
+      <div style="display:flex; align-items:center; gap:10px;">
+        <span class="status-pill" id="savedNote">Saved</span>
+        <button class="btn" id="openCfg">Open folder</button>
+      </div>
+    </div>
+
+    <div class="section-label">Performance &amp; GPU</div>
+    <div class="card">
+      <div class="row">
+        <div>
+          <div class="row-label">GPU rendering backend</div>
+          <div class="row-desc">Offloads compositing &amp; rasterization to your graphics card (restart to apply).</div>
+        </div>
+        <select class="input" id="gpu_backend">
+          <option value="d3d11">Direct3D 11 (Recommended)</option>
+          <option value="d3d11on12">D3D11 on D3D12</option>
+          <option value="vulkan">Vulkan (Experimental)</option>
+        </select>
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-label">Hardware video decoding</div>
+          <div class="row-desc">Use GPU decode for Twitch, YouTube &amp; 4K playback (restart to apply).</div>
+        </div>
+        <div class="switch" id="hardware_video_decode"></div>
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-label">Renderer process limit</div>
+          <div class="row-desc">Lower caps reduce RAM usage across many tabs (restart to apply).</div>
+        </div>
+        <select class="input" id="renderer_process_limit">
+          <option value="2">2 (Ultra-low RAM)</option>
+          <option value="4">4 (Balanced)</option>
+          <option value="6">6 (High)</option>
+          <option value="8">8 (Max isolation)</option>
+        </select>
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-label">Auto-sleep inactive tabs</div>
+          <div class="row-desc">Frees WebView2 memory for background tabs (applies immediately).</div>
+        </div>
+        <select class="input" id="tab_sleep_minutes">
+          <option value="0">Off</option>
+          <option value="5">After 5 min</option>
+          <option value="15">After 15 min</option>
+          <option value="30">After 30 min</option>
+        </select>
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-label">Keep background stream tabs alive</div>
+          <div class="row-desc">Disables Chromium background throttling so streams stay full quality (restart to apply).</div>
+        </div>
+        <div class="switch" id="disable_background_throttling"></div>
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-label">Protected sites (never sleep)</div>
+          <div class="row-desc">Comma-separated domains kept at full quality &amp; never auto-slept.</div>
+        </div>
+        <input class="input compact" id="keep_alive_sites" type="text" placeholder="twitch.tv, kick.com, youtube.com" style="min-width:250px;" />
+      </div>
+    </div>
+
+    <div class="section-label">Hardware Video Codecs</div>
+    <div class="card">
+      <div class="row" style="flex-wrap:wrap; gap:10px;">
+        <div>
+          <div class="row-label">Stream decode support</div>
+          <div class="row-desc">Twitch 1440p requires HEVC Video Extensions on Windows.</div>
+        </div>
+        <div id="codecBadges" style="display:flex; gap:6px; flex-wrap:wrap;"></div>
+      </div>
+    </div>
+
+    <div class="section-label">Built-in Extensions &amp; Adblock</div>
+    <div class="card">
+      <div class="row">
+        <div>
+          <div class="row-label">Built-in Adblock (uBlock rules)</div>
+          <div class="row-desc" id="adblockStats">Native Rust filter engine + cosmetic element hiding.</div>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <button class="btn" id="updateFilters">Update list</button>
+          <div class="switch" id="enable_adblock"></div>
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-label">Built-in 7TV Emotes</div>
+          <div class="row-desc">Zero-overhead emote rendering for Twitch &amp; Kick chats.</div>
+        </div>
+        <div class="switch" id="enable_seventv"></div>
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-label">YouTube SponsorBlock</div>
+          <div class="row-desc">Auto-skips sponsor reads, intros, outros &amp; self-promo segments on YouTube.</div>
+        </div>
+        <div class="switch" id="enable_sponsorblock"></div>
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-label">Twitch auto-claim Channel Points</div>
+          <div class="row-desc">Automatically clicks the bonus chest button when it appears in Twitch chat.</div>
+        </div>
+        <div class="switch" id="enable_twitch_autoclaim"></div>
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-label">Cookie banner auto-dismisser</div>
+          <div class="row-desc">Automatically declines or hides cookie consent overlays on websites.</div>
+        </div>
+        <div class="switch" id="enable_cookie_dismisser"></div>
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-label">Strip tracking parameters</div>
+          <div class="row-desc">Removes utm_*, fbclid, gclid, si, and similar trackers from URLs before navigating.</div>
+        </div>
+        <div class="switch" id="strip_tracking_params"></div>
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-label">Unpacked Chromium extensions</div>
+          <div class="row-desc" id="extList">Load full uBlock Origin Lite &amp; 7TV folders (restart to apply).</div>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <button class="btn" id="openExt">Open folder</button>
+          <div class="switch" id="enable_unpacked_extensions"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-label">General</div>
+    <div class="card">
+      <div class="row">
+        <div>
+          <div class="row-label">Search engine</div>
+          <div class="row-desc">Used when typing queries into the address bar (applies immediately).</div>
+        </div>
+        <select class="input" id="search_engine">
+          <option value="duckduckgo">DuckDuckGo</option>
+          <option value="google">Google</option>
+          <option value="brave">Brave Search</option>
+          <option value="startpage">Startpage</option>
+        </select>
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-label">Theme / accent color</div>
+          <div class="row-desc">Applied across the toolbar, Settings, and New Tab immediately.</div>
+        </div>
+        <select class="input" id="theme">
+          <option value="indigo">Indigo (Default)</option>
+          <option value="crimson">Crimson</option>
+          <option value="emerald">Emerald</option>
+          <option value="amber">Amber</option>
+          <option value="oled">OLED Black</option>
+        </select>
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-label">Compact single-row toolbar</div>
+          <div class="row-desc">Merges tabs and navigation into one sleek row for extra vertical space.</div>
+        </div>
+        <div class="switch" id="compact_ui"></div>
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-label">Show bookmarks bar</div>
+          <div class="row-desc">Display the quick bookmarks strip under the address bar (Ctrl+B to toggle).</div>
+        </div>
+        <div class="switch" id="show_bookmarks_bar"></div>
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-label">Clear browsing data</div>
+          <div class="row-desc">Wipe history, downloads list, or site cookies &amp; storage in one click.</div>
+        </div>
+        <button class="btn btn-danger" id="openClearModal">Clear data...</button>
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-label">Restore open tabs on launch</div>
+          <div class="row-desc">Reopens your previous session lazily to keep startup RAM low.</div>
+        </div>
+        <div class="switch" id="restore_session"></div>
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-label">Download folder</div>
+          <div class="row-desc">Default destination for all downloaded files (applies immediately).</div>
+        </div>
+        <input class="input compact" id="download_dir" type="text" style="min-width:280px;" />
+      </div>
+    </div>
+
+    <div class="section-label">Updates</div>
+    <div class="card">
+      <div class="row">
+        <div>
+          <div class="row-label">Auto-check for updates</div>
+          <div class="row-desc" id="verLabel">Swarm v0.1.0 · Checks GitHub Releases on launch.</div>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <button class="btn" id="checkUpdatesBtn">Check now</button>
+          <button class="btn btn-primary" id="installUpdateBtn" style="display:none;">Install update</button>
+          <div class="switch" id="auto_check_updates"></div>
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-label">GitHub Releases repo</div>
+          <div class="row-desc">Format: <span class="mono">owner/repo</span> hosting <span class="mono">Swarm-Setup-*.exe</span></div>
+        </div>
+        <input class="input compact" id="update_repo" type="text" placeholder="Vblam/Swarm" style="min-width:220px;" />
+      </div>
+    </div>
+  </div>
+  <div class="modal-bg" id="clearModal">
+    <div class="modal-card">
+      <div style="font-weight:700;font-size:15px;">Clear browsing data</div>
+      <label class="chk-row"><input type="checkbox" id="clrHistory" checked /> Browsing history</label>
+      <label class="chk-row"><input type="checkbox" id="clrDownloads" /> Downloads list (keeps files on disk)</label>
+      <label class="chk-row"><input type="checkbox" id="clrSiteData" /> Cookies, cache &amp; site storage (active tab)</label>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
+        <button class="btn" id="clrCancel">Cancel</button>
+        <button class="btn btn-primary" id="clrConfirm">Clear selected</button>
+      </div>
+    </div>
+  </div>
+<script>
+  const send = (obj) => window.ipc.postMessage(JSON.stringify(obj));
+  const INITIAL_PAYLOAD = /*__VOLT_INITIAL_SETTINGS__*/null;
+  let current = {};
+  let saveTimer = null;
+
+  function setSwitch(id, val) {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle('on', !!val);
+  }
+
+  function showStatus(msg, kind = 'ok') {
+    const note = document.getElementById('savedNote');
+    note.textContent = msg;
+    note.className = 'status-pill show' + (kind === 'err' ? ' err' : kind === 'warn' ? ' warn' : '');
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => note.classList.remove('show'), 2600);
+  }
+
+  function save(needsRestart = false) {
+    send({ cmd: 'save_settings', settings: current });
+    if (needsRestart) showStatus('Saving... (restart to apply)', 'warn');
+  }
+
+  window.__voltRenderSettings = (payload) => {
+    if (!payload) return;
+    current = Object.assign({
+      gpu_backend: 'd3d11',
+      renderer_process_limit: 2,
+      js_heap_limit_mb: 256,
+      hardware_video_decode: true,
+      tab_sleep_minutes: 5,
+      enable_adblock: true,
+      enable_seventv: true,
+      enable_unpacked_extensions: true,
+      search_engine: 'duckduckgo',
+      home_url: 'swarm://newtab',
+      download_dir: '',
+      custom_filter_url: 'https://easylist.to/easylist/easylist.txt',
+      auto_check_updates: true,
+      update_repo: 'Vblam/Swarm',
+      restore_session: true,
+      show_bookmarks_bar: true,
+      disable_background_throttling: false,
+      keep_alive_sites: ['twitch.tv', 'kick.com', 'youtube.com'],
+      enable_sponsorblock: true,
+      enable_twitch_autoclaim: true,
+      enable_cookie_dismisser: true,
+      strip_tracking_params: true,
+      compact_ui: false,
+      theme: 'indigo'
+    }, payload.settings || {});
+
+    document.getElementById('gpu_backend').value = current.gpu_backend;
+    document.getElementById('renderer_process_limit').value = String(current.renderer_process_limit);
+    document.getElementById('tab_sleep_minutes').value = String(current.tab_sleep_minutes);
+    document.getElementById('search_engine').value = current.search_engine;
+    document.getElementById('download_dir').value = current.download_dir;
+    setSwitch('hardware_video_decode', current.hardware_video_decode);
+    setSwitch('enable_adblock', current.enable_adblock);
+    setSwitch('enable_seventv', current.enable_seventv);
+    setSwitch('enable_unpacked_extensions', current.enable_unpacked_extensions);
+    setSwitch('auto_check_updates', current.auto_check_updates);
+    setSwitch('restore_session', current.restore_session);
+    setSwitch('show_bookmarks_bar', current.show_bookmarks_bar);
+    setSwitch('enable_sponsorblock', current.enable_sponsorblock);
+    setSwitch('enable_twitch_autoclaim', current.enable_twitch_autoclaim);
+    setSwitch('enable_cookie_dismisser', current.enable_cookie_dismisser);
+    setSwitch('strip_tracking_params', current.strip_tracking_params);
+    setSwitch('compact_ui', current.compact_ui);
+    document.getElementById('theme').value = current.theme || 'indigo';
+    document.documentElement.setAttribute('data-theme', current.theme || 'indigo');
+    setSwitch('disable_background_throttling', current.disable_background_throttling);
+    document.getElementById('keep_alive_sites').value = Array.isArray(current.keep_alive_sites) ? current.keep_alive_sites.join(', ') : '';
+    document.getElementById('update_repo').value = current.update_repo || '';
+    const ver = payload.currentVersion || '0.1.0';
+    const upd = payload.availableUpdate;
+    document.getElementById('verLabel').textContent = upd
+      ? `Update available: v${upd.version} (current v${ver})`
+      : `Swarm v${ver} · Checks GitHub Releases on launch.`;
+    document.getElementById('installUpdateBtn').style.display = upd ? 'inline-flex' : 'none';
+
+    if (payload.configPath) {
+      document.getElementById('cfgPath').textContent = payload.configPath;
+    }
+    if (typeof payload.ruleCount === 'number') {
+      document.getElementById('adblockStats').textContent =
+        `${payload.ruleCount.toLocaleString()} rules loaded · ${payload.blockedCount || 0} blocked this session`;
+    }
+
+    const exts = payload.extensions || [];
+    document.getElementById('extList').textContent = exts.length
+      ? `Detected: ${exts.join(', ')}`
+      : 'Drop unpacked uBlock Origin Lite or 7TV folders here.';
+  };
+
+  window.__voltSettingsFeedback = (ok, msg) => {
+    showStatus(msg || (ok ? 'Saved' : 'Save failed'), ok ? 'ok' : 'err');
+  };
+
+  const restartKeys = new Set(['gpu_backend', 'hardware_video_decode', 'renderer_process_limit', 'enable_unpacked_extensions', 'disable_background_throttling']);
+
+  ['hardware_video_decode', 'enable_adblock', 'enable_seventv', 'enable_unpacked_extensions', 'enable_sponsorblock', 'enable_twitch_autoclaim', 'enable_cookie_dismisser', 'strip_tracking_params', 'compact_ui', 'auto_check_updates', 'restore_session', 'show_bookmarks_bar', 'disable_background_throttling'].forEach(id => {
+    document.getElementById(id).onclick = () => {
+      current[id] = !current[id];
+      setSwitch(id, current[id]);
+      save(restartKeys.has(id));
+    };
+  });
+
+  ['gpu_backend', 'search_engine', 'theme'].forEach(id => {
+    document.getElementById(id).onchange = (e) => {
+      current[id] = e.target.value;
+      save(restartKeys.has(id));
+    };
+  });
+  ['renderer_process_limit', 'tab_sleep_minutes'].forEach(id => {
+    document.getElementById(id).onchange = (e) => {
+      current[id] = Number(e.target.value);
+      save(restartKeys.has(id));
+    };
+  });
+  document.getElementById('download_dir').onchange = (e) => {
+    current.download_dir = e.target.value.trim();
+    save(false);
+  };
+  document.getElementById('keep_alive_sites').onchange = (e) => {
+    current.keep_alive_sites = e.target.value
+      .split(',')
+      .map(s => s.trim().toLowerCase())
+      .filter(Boolean);
+    save(false);
+  };
+  document.getElementById('updateFilters').onclick = () => {
+    showStatus('Downloading filter list...', 'warn');
+    send({ cmd: 'update_filters' });
+  };
+  document.getElementById('openExt').onclick = () => send({ cmd: 'open_extensions' });
+  document.getElementById('openCfg').onclick = () => send({ cmd: 'open_extensions' });
+  document.getElementById('update_repo').onchange = (e) => { current.update_repo = e.target.value.trim(); save(false); };
+  document.getElementById('checkUpdatesBtn').onclick = () => { showStatus('Checking GitHub...', 'warn'); send({ cmd: 'check_updates' }); };
+  document.getElementById('installUpdateBtn').onclick = () => { showStatus('Downloading update...', 'warn'); send({ cmd: 'install_update' }); };
+  const clearModal = document.getElementById('clearModal');
+  document.getElementById('openClearModal').onclick = () => clearModal.classList.add('open');
+  document.getElementById('clrCancel').onclick = () => clearModal.classList.remove('open');
+  clearModal.onclick = (e) => { if (e.target === clearModal) clearModal.classList.remove('open'); };
+  document.getElementById('clrConfirm').onclick = () => {
+    const history = document.getElementById('clrHistory').checked;
+    const downloads = document.getElementById('clrDownloads').checked;
+    const site_data = document.getElementById('clrSiteData').checked;
+    send({ cmd: 'clear_browsing_data', history, downloads, site_data });
+    clearModal.classList.remove('open');
+    showStatus('Cleared selected data');
+  };
+
+  // Check live hardware codec decoding support (#8)
+  (function checkCodecs() {
+    const codecs = [
+      { label: 'H.264', type: 'video/mp4; codecs="avc1.640028"' },
+      { label: 'VP9', type: 'video/webm; codecs="vp9"' },
+      { label: 'HEVC (1440p)', type: 'video/mp4; codecs="hev1.1.6.L120.90"' },
+      { label: 'AV1', type: 'video/mp4; codecs="av01.0.08M.08"' },
+    ];
+    const box = document.getElementById('codecBadges');
+    if (!box) return;
+    box.innerHTML = codecs.map(c => {
+      const ok = (window.MediaSource && MediaSource.isTypeSupported(c.type))
+        || document.createElement('video').canPlayType(c.type) !== '';
+      return `<span class="badge ${ok ? 'badge-ok' : 'badge-err'}">${c.label}: ${ok ? 'Supported' : 'Missing'}</span>`;
+    }).join('');
+  })();
+
+  // Render initial server-injected settings immediately, then sync live state
+  if (INITIAL_PAYLOAD) window.__voltRenderSettings(INITIAL_PAYLOAD);
+  send({ cmd: 'get_settings' });
+</script>
+</body>
+</html>

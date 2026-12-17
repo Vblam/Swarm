@@ -1,0 +1,129 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BrowserSettings {
+    pub gpu_backend: String,          // "d3d11", "d3d11on12", "vulkan"
+    pub renderer_process_limit: u8,   // 2..=8 (lower = less RAM)
+    pub js_heap_limit_mb: u32,        // 256..=2048
+    pub hardware_video_decode: bool,
+    pub tab_sleep_minutes: u32,       // 0 = disabled, 5 / 15 / 30
+    pub enable_adblock: bool,
+    pub enable_seventv: bool,
+    pub enable_unpacked_extensions: bool,
+    pub enable_sponsorblock: bool,
+    pub enable_twitch_autoclaim: bool,
+    pub enable_cookie_dismisser: bool,
+    pub strip_tracking_params: bool,
+    pub compact_ui: bool,
+    pub theme: String,                // "indigo", "crimson", "emerald", "amber", "oled"
+    pub search_engine: String,        // "duckduckgo", "google", "brave", "startpage"
+    pub home_url: String,
+    pub download_dir: String,
+    pub custom_filter_url: String,
+    pub auto_check_updates: bool,
+    pub update_repo: String,
+    pub restore_session: bool,
+    pub show_bookmarks_bar: bool,
+    pub disable_background_throttling: bool,
+    pub keep_alive_sites: Vec<String>,
+    pub zoom_levels: HashMap<String, f64>,
+}
+
+impl Default for BrowserSettings {
+    fn default() -> Self {
+        let dl_dir = dirs::download_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .to_string_lossy()
+            .to_string();
+
+        Self {
+            gpu_backend: "d3d11".to_string(),
+            renderer_process_limit: 2,
+            js_heap_limit_mb: 256,
+            hardware_video_decode: true,
+            tab_sleep_minutes: 5,
+            enable_adblock: true,
+            enable_seventv: true,
+            enable_unpacked_extensions: true,
+            enable_sponsorblock: true,
+            enable_twitch_autoclaim: true,
+            enable_cookie_dismisser: true,
+            strip_tracking_params: true,
+            compact_ui: false,
+            theme: "indigo".to_string(),
+            search_engine: "duckduckgo".to_string(),
+            home_url: "swarm://newtab".to_string(),
+            download_dir: dl_dir,
+            custom_filter_url: "https://easylist.to/easylist/easylist.txt".to_string(),
+            auto_check_updates: true,
+            update_repo: "Vblam/Swarm".to_string(),
+            restore_session: true,
+            show_bookmarks_bar: true,
+            disable_background_throttling: false,
+            keep_alive_sites: vec![
+                "twitch.tv".to_string(),
+                "kick.com".to_string(),
+                "youtube.com".to_string(),
+            ],
+            zoom_levels: HashMap::new(),
+        }
+    }
+}
+
+pub fn data_dir() -> PathBuf {
+    let base = dirs::config_dir()
+        .or_else(dirs::data_local_dir)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let dir = base.join("SwarmBrowser");
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+pub fn settings_path() -> PathBuf {
+    data_dir().join("settings.json")
+}
+
+pub fn load_settings() -> BrowserSettings {
+    let path = settings_path();
+    if let Ok(raw) = fs::read_to_string(&path) {
+        if let Ok(parsed) = serde_json::from_str::<BrowserSettings>(&raw) {
+            return parsed;
+        }
+    }
+    let defaults = BrowserSettings::default();
+    let _ = save_settings(&defaults);
+    defaults
+}
+
+pub fn save_settings(settings: &BrowserSettings) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
+    fs::write(settings_path(), json).map_err(|e| e.to_string())
+}
+
+pub fn resolve_input_to_url(raw: &str, search_engine: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "swarm://newtab".to_string();
+    }
+    if trimmed.starts_with("swarm://")
+        || trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+        || trimmed.starts_with("file://")
+    {
+        return trimmed.to_string();
+    }
+    if !trimmed.contains(' ') && trimmed.contains('.') {
+        return format!("https://{trimmed}");
+    }
+    let encoded: String = url::form_urlencoded::byte_serialize(trimmed.as_bytes()).collect();
+    match search_engine {
+        "google" => format!("https://www.google.com/search?q={encoded}"),
+        "brave" => format!("https://search.brave.com/search?q={encoded}"),
+        "startpage" => format!("https://www.startpage.com/do/search?q={encoded}"),
+        _ => format!("https://duckduckgo.com/?q={encoded}"),
+    }
+}

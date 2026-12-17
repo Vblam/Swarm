@@ -1,0 +1,14 @@
+C:\Users\Vblam\Downloads\swarm-browser-rust\swarm\target\release\build\thiserror/46f85fe8589be96f\out\thiserror-46f85fe8589be96f.d: C:\Users\Vblam\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.21\src\lib.rs C:\Users\Vblam\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.21\src\aserror.rs C:\Users\Vblam\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.21\src\display.rs C:\Users\Vblam\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.21\src\var.rs C:\Users\Vblam\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.21\src\private.rs C:\Users\Vblam\Downloads\swarm-browser-rust\swarm\target\release\build\thiserror/8bf6dd7c978d239f\out/private.rs
+
+C:\Users\Vblam\Downloads\swarm-browser-rust\swarm\target\release\build\thiserror/46f85fe8589be96f\out\libthiserror-46f85fe8589be96f.rlib: C:\Users\Vblam\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.21\src\lib.rs C:\Users\Vblam\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.21\src\aserror.rs C:\Users\Vblam\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.21\src\display.rs C:\Users\Vblam\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.21\src\var.rs C:\Users\Vblam\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.21\src\private.rs C:\Users\Vblam\Downloads\swarm-browser-rust\swarm\target\release\build\thiserror/8bf6dd7c978d239f\out/private.rs
+
+C:\Users\Vblam\Downloads\swarm-browser-rust\swarm\target\release\build\thiserror/46f85fe8589be96f\out\libthiserror-46f85fe8589be96f.rmeta: C:\Users\Vblam\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.21\src\lib.rs C:\Users\Vblam\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.21\src\aserror.rs C:\Users\Vblam\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.21\src\display.rs C:\Users\Vblam\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.21\src\var.rs C:\Users\Vblam\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.21\src\private.rs C:\Users\Vblam\Downloads\swarm-browser-rust\swarm\target\release\build\thiserror/8bf6dd7c978d239f\out/private.rs
+
+C:\Users\Vblam\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.21\src\lib.rs:
+C:\Users\Vblam\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.21\src\aserror.rs:
+C:\Users\Vblam\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.21\src\display.rs:
+C:\Users\Vblam\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.21\src\var.rs:
+C:\Users\Vblam\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.21\src\private.rs:
+C:\Users\Vblam\Downloads\swarm-browser-rust\swarm\target\release\build\thiserror/8bf6dd7c978d239f\out/private.rs:
+
+# env-dep:OUT_DIR=C:\\Users\\Vblam\\Downloads\\swarm-browser-rust\\swarm\\target\\release\\build\\thiserror/8bf6dd7c978d239f\\out
