@@ -9,13 +9,13 @@ mod downloads;
 mod extensions;
 #[allow(dead_code)]
 mod history;
-#[allow(dead_code)]
 mod newtab_tiles;
 #[allow(dead_code)]
 mod privacy;
 #[allow(dead_code)]
 mod session;
 mod settings;
+mod swarm_home;
 #[allow(dead_code)]
 mod updater;
 
@@ -112,6 +112,7 @@ wrap_resource_request_handler! {
                 || url.starts_with("data:")
                 || url.starts_with("blob:")
                 || url.starts_with("about:")
+                || url.starts_with("file:")
                 || url.starts_with("chrome://")
                 || url.starts_with("devtools://")
                 || is_auth_host(&url)
@@ -228,9 +229,9 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            log_startup("CEF context initialized — creating Chrome-style Swarm browser window");
+            log_startup("CEF context initialized — creating custom Alloy Swarm window");
             let window_info = WindowInfo {
-                runtime_style: RuntimeStyle::CHROME,
+                runtime_style: RuntimeStyle::ALLOY,
                 ..Default::default()
             }
             .set_as_popup(Default::default(), "Swarm");
@@ -306,13 +307,13 @@ fn main() {
     {
         user_settings.home_url.clone()
     } else {
-        "https://www.twitch.tv".to_string()
+        swarm_home::write_home_page(&user_settings)
     };
 
     let mut app = SwarmApp::new(user_settings, start_url, blocker);
 
     if std::env::args().len() <= 1 {
-        log_startup("v0.2.3 main() entered — api_hash called, running execute_process");
+        log_startup("v0.2.4 main() entered — api_hash called, running execute_process");
     }
     // Handle Chromium helper subprocesses (renderer / GPU / utility) — all run as swarm.exe
     let ret = execute_process(Some(main_args), Some(&mut app), std::ptr::null_mut());
@@ -328,7 +329,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.2.3 starting | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.2.4 starting | exe_dir={} | has_libcef={} | has_locales={} ===",
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),
         locales_dir.exists()

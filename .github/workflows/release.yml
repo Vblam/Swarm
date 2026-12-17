@@ -101,6 +101,65 @@ jobs:
           Write-Host "=== Verified staged runtime files in $relDir ==="
           Get-ChildItem $relDir | Where-Object { $_.Extension -in ".exe",".dll",".pak",".bin",".dat",".json" -or $_.Name -eq "locales" } | Select-Object Name, Length | Format-Table -AutoSize
 
+      - name: Try swapping in H.264/AAC CEF runtime (if published)
+        if: steps.check.outputs.exists == 'false'
+        shell: pwsh
+        run: |
+          $repos = @("anomalyco/cef-builds", "Brendonovich/cef-builds")
+          $assetUrl = $null
+          $assetName = $null
+          foreach ($repo in $repos) {
+            try {
+              Write-Host "Checking $repo releases for windows64_minimal.tar.bz2..."
+              $rels = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases" -Headers @{ "User-Agent" = "Swarm-CI" } -ErrorAction Stop
+              foreach ($rel in $rels) {
+                $match = $rel.assets | Where-Object { $_.name -like "*windows64_minimal.tar.bz2" } | Select-Object -First 1
+                if ($null -ne $match) {
+                  $assetUrl = $match.browser_download_url
+                  $assetName = $match.name
+                  break
+                }
+              }
+              if ($null -ne $assetUrl) { break }
+            } catch {
+              Write-Host "Could not query ${repo}: $($_.Exception.Message)"
+            }
+          }
+
+          if ($null -eq $assetUrl) {
+            Write-Host "::warning::No proprietary-codec windows64_minimal.tar.bz2 release found yet — continuing with default CEF runtime."
+            exit 0
+          }
+
+          Write-Host "Downloading H.264/AAC CEF runtime: $assetName"
+          $tmpDir = Join-Path $env:RUNNER_TEMP "cef_h264"
+          New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+          $archive = Join-Path $tmpDir $assetName
+          Invoke-WebRequest -Uri $assetUrl -OutFile $archive
+          tar -xjf $archive -C $tmpDir
+          $extracted = Get-ChildItem -Path $tmpDir -Directory | Select-Object -First 1
+          if ($null -eq $extracted) {
+            Write-Host "::warning::Extracted archive folder not found — keeping default CEF runtime."
+            exit 0
+          }
+
+          $relDir = "target\release"
+          foreach ($sub in @("Release", "Resources")) {
+            $srcSub = Join-Path $extracted.FullName $sub
+            if (Test-Path $srcSub) {
+              Copy-Item "$srcSub\*.dll" -Destination $relDir -Force -ErrorAction SilentlyContinue
+              Copy-Item "$srcSub\*.pak" -Destination $relDir -Force -ErrorAction SilentlyContinue
+              Copy-Item "$srcSub\*.bin" -Destination $relDir -Force -ErrorAction SilentlyContinue
+              Copy-Item "$srcSub\*.dat" -Destination $relDir -Force -ErrorAction SilentlyContinue
+              Copy-Item "$srcSub\*.json" -Destination $relDir -Force -ErrorAction SilentlyContinue
+              $loc = Join-Path $srcSub "locales"
+              if (Test-Path $loc) {
+                Copy-Item "$loc\*" -Destination "$relDir\locales" -Recurse -Force
+              }
+            }
+          }
+          Write-Host "Successfully overlaid H.264/AAC CEF runtime from $assetName!"
+
       - name: Compile Windows installer
         if: steps.check.outputs.exists == 'false'
         shell: pwsh
