@@ -555,15 +555,16 @@ wrap_task! {
                     }
                 }
                 UiCommand::SetActiveVolume { percent } => {
+                    let pct = *percent;
                     if let Ok(mut st) = self.rt.app_state.lock() {
                         let aid = st.active_tab_id;
                         if let Some(t) = st.tabs.iter_mut().find(|t| t.id == aid) {
-                            t.volume = percent;
+                            t.volume = pct;
                         }
                     }
                     if let Some(b) = active_browser(&self.rt) {
                         if let Some(frame) = b.main_frame() {
-                            let script = privacy::volume_boost_script(percent);
+                            let script = privacy::volume_boost_script(pct);
                             let cs = CefString::from(script.as_str());
                             let u = CefString::from("swarm://volume_boost.js");
                             frame.execute_java_script(Some(&cs), Some(&u), 0);
