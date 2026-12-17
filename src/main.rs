@@ -479,6 +479,16 @@ wrap_task! {
                 UiCommand::ToggleFullscreen => {
                     win_host::toggle_fullscreen();
                 }
+                UiCommand::ExitFullscreen => {
+                    if let Some(b) = active_browser(&self.rt) {
+                        if let Some(frame) = b.main_frame() {
+                            let js = CefString::from("if (document.fullscreenElement && document.exitFullscreen) { document.exitFullscreen().catch(()=>{}); }");
+                            let u = CefString::from("swarm://exit_fs.js");
+                            frame.execute_java_script(Some(&js), Some(&u), 0);
+                        }
+                    }
+                    win_host::set_fullscreen(false, false);
+                }
                 UiCommand::OpenHistory => {
                     let url = self.rt.app_state.lock().ok().map(|st| {
                         format!("{}#history", swarm_home::home_http_url(st.port, &st.token))
@@ -1387,7 +1397,7 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            log_startup("CEF context initialized — creating Swarm v0.5.0 multi-tab host");
+            log_startup("CEF context initialized — creating Swarm v0.5.1 multi-tab host");
             let (show_bm, restore_sess, port, token) = self
                 .rt
                 .app_state
@@ -1526,7 +1536,7 @@ fn main() {
         std::process::exit(ret);
     }
 
-    log_startup("v0.5.0 main() browser process entered — initializing Swarm");
+    log_startup("v0.5.1 main() browser process entered — initializing Swarm");
 
     let user_settings = load_settings();
     let auto_check_updates = user_settings.auto_check_updates;
@@ -1645,7 +1655,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.5.0 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.5.1 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),

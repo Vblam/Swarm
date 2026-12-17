@@ -52,7 +52,7 @@ fn sample_swarm_ram_mb() -> u64 {
     }
 
     #[repr(C)]
-    struct ProcessMemoryCounters {
+    struct ProcessMemoryCountersEx2 {
         cb: u32,
         page_fault_count: u32,
         peak_working_set_size: usize,
@@ -63,6 +63,9 @@ fn sample_swarm_ram_mb() -> u64 {
         quota_non_paged_pool_usage: usize,
         pagefile_usage: usize,
         peak_pagefile_usage: usize,
+        private_usage: usize,
+        private_working_set_size: usize,
+        shared_commit_usage: u64,
     }
 
     extern "system" {
@@ -72,7 +75,7 @@ fn sample_swarm_ram_mb() -> u64 {
         fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: i32, dwProcessId: u32) -> isize;
         fn K32GetProcessMemoryInfo(
             process: isize,
-            ppsmem_counters: *mut ProcessMemoryCounters,
+            ppsmem_counters: *mut ProcessMemoryCountersEx2,
             cb: u32,
         ) -> i32;
         fn CloseHandle(hObject: isize) -> i32;
@@ -101,15 +104,24 @@ fn sample_swarm_ram_mb() -> u64 {
                         entry.th32_process_id,
                     );
                     if hproc != 0 {
-                        let mut pmc: ProcessMemoryCounters = std::mem::zeroed();
-                        pmc.cb = std::mem::size_of::<ProcessMemoryCounters>() as u32;
-                        if K32GetProcessMemoryInfo(
-                            hproc,
-                            &mut pmc,
-                            pmc.cb,
-                        ) != 0
+                        let mut pmc: ProcessMemoryCountersEx2 = std::mem::zeroed();
+                        pmc.cb = std::mem::size_of::<ProcessMemoryCountersEx2>() as u32;
+                        if K32GetProcessMemoryInfo(hproc, &mut pmc, pmc.cb) != 0
+                            && pmc.private_working_set_size > 0
                         {
-                            total_bytes = total_bytes.saturating_add(pmc.working_set_size as u64);
+                            total_bytes = total_bytes.saturating_add(pmc.private_working_set_size as u64);
+                        } else {
+                            // Fallback to PROCESS_MEMORY_COUNTERS_EX (private_usage) on older Windows
+                            let ex_cb = (std::mem::size_of::<ProcessMemoryCountersEx2>() - 16) as u32;
+                            pmc.cb = ex_cb;
+                            if K32GetProcessMemoryInfo(hproc, &mut pmc, ex_cb) != 0 {
+                                let bytes = if pmc.private_usage > 0 {
+                                    pmc.private_usage
+                                } else {
+                                    pmc.working_set_size
+                                };
+                                total_bytes = total_bytes.saturating_add(bytes as u64);
+                            }
                         }
                         let _ = CloseHandle(hproc);
                     }

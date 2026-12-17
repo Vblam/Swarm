@@ -969,9 +969,23 @@ document.querySelectorAll('.vol-chip').forEach(btn => {{
 
 document.addEventListener('click', (e) => {{
   const pop = document.getElementById('volPop');
-  if (pop.classList.contains('show') && !pop.contains(e.target) && e.target.id !== 'volBtn') {{
+  const dlPop = document.getElementById('dlPop');
+  const cmdPop = document.getElementById('cmdPop');
+  const tabMenu = document.getElementById('tabMenu');
+  const sugBox = document.getElementById('suggestBox');
+  const insideAny =
+    (pop.classList.contains('show') && (pop.contains(e.target) || e.target.id === 'volBtn')) ||
+    (dlPop.classList.contains('show') && (dlPop.contains(e.target) || e.target.id === 'dlBtn' || e.target.closest('#dlBtn'))) ||
+    (cmdPop.classList.contains('show') && cmdPop.contains(e.target)) ||
+    (tabMenu.classList.contains('show') && tabMenu.contains(e.target)) ||
+    (sugBox.classList.contains('show') && (sugBox.contains(e.target) || e.target.id === 'addrInput'));
+  if (overlayOpen > 0 && !insideAny) {{
     closeOverlays();
   }}
+}});
+
+window.addEventListener('blur', () => {{
+  if (overlayOpen > 0) closeOverlays();
 }});
 
 
@@ -995,10 +1009,10 @@ function openTabMenu(tab, x, y) {{
   const menu = document.getElementById('tabMenu');
   document.getElementById('tmPin').textContent = tab.pinned ? '📌 Unpin Tab' : '📌 Pin Tab';
   document.getElementById('tmMute').textContent = tab.muted ? '🔊 Unmute Tab' : '🔇 Mute Tab';
-  menu.style.left = `${{Math.min(window.innerWidth - 180, Math.max(8, x))}}px`;
-  menu.style.top = `${{Math.max(36, y)}}px`;
+  menu.style.left = `${{Math.min(window.innerWidth - 186, Math.max(8, x))}}px`;
+  menu.style.top = '34px';
   menu.classList.add('show');
-  setOverlay(175);
+  setOverlay(96);
 }}
 
 document.getElementById('tmPin').onclick = () => {{ if (tabMenuTarget) api('POST', '/api/tabs/pin', {{ id: tabMenuTarget.id }}).then(refresh); closeOverlays(); }};

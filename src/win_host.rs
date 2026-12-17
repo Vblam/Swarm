@@ -32,7 +32,7 @@ mod imp {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetKeyState, SetFocus, VK_CONTROL, VK_F11, VK_F5, VK_LEFT, VK_MENU, VK_OEM_MINUS,
+        GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_F11, VK_F5, VK_LEFT, VK_MENU, VK_OEM_MINUS,
         VK_OEM_PLUS, VK_RIGHT, VK_SHIFT, VK_TAB,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -147,6 +147,8 @@ mod imp {
                 Some(UiCommand::Reload)
             } else if !ctrl && !alt && vk == VK_F11 {
                 Some(UiCommand::ToggleFullscreen)
+            } else if !ctrl && !alt && !shift && vk == VK_ESCAPE && IS_FULLSCREEN.load(Ordering::SeqCst) {
+                Some(UiCommand::ExitFullscreen)
             } else {
                 None
             };

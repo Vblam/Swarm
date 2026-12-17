@@ -68,6 +68,7 @@ pub enum UiCommand {
     FindInPage,
     TogglePiP,
     ToggleFullscreen,
+    ExitFullscreen,
     OpenHistory,
     OpenDownloads,
     BookmarkActive,

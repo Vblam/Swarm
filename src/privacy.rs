@@ -638,8 +638,8 @@ pub fn custom_context_menu_script(search_engine: &str) -> String {
   document.addEventListener('keydown', (e) => {{ if (e.key === 'Escape') closeMenu(); }}, true);
 
   document.addEventListener('contextmenu', (e) => {{
-    // Hold Shift+Right-Click to access native menu if needed
-    if (e.shiftKey) return;
+    // Respect site-specific custom context menus (YouTube/Twitch video players, etc.) and Shift+Right-Click
+    if (e.shiftKey || e.defaultPrevented) return;
     e.preventDefault();
     closeMenu();
 
@@ -718,7 +718,7 @@ pub fn custom_context_menu_script(search_engine: &str) -> String {
     const y = Math.min(e.clientY, Math.max(4, window.innerHeight - mh - 6));
     menu.style.left = x + 'px';
     menu.style.top = y + 'px';
-  }}, true);
+  }}, false);
 }})();"#
     )
 }
