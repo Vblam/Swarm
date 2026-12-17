@@ -318,11 +318,13 @@ pub const YOUTUBE_ADBLOCK_SCRIPT: &str = r#"(() => {
   const tick = () => {
     injectCss();
     // Collapse any empty homepage grid cells left by ad slots so real videos slide into place
-    document.querySelectorAll('ytd-rich-item-renderer').forEach(item => {
-      if (item.querySelector('ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ad-slot-renderer, ytd-display-ad-renderer')) {
-        item.remove();
-      }
-    });
+    if (location.pathname === '/' || location.pathname.startsWith('/feed')) {
+      document.querySelectorAll('ytd-rich-item-renderer').forEach(item => {
+        if (item.querySelector('ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ad-slot-renderer, ytd-display-ad-renderer')) {
+          item.remove();
+        }
+      });
+    }
     const skipBtn = document.querySelector(
       '.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button'
     );
@@ -353,7 +355,7 @@ pub const YOUTUBE_ADBLOCK_SCRIPT: &str = r#"(() => {
     }
   };
 
-  setInterval(tick, 150);
+  setInterval(tick, 350);
   window.addEventListener('yt-navigate-finish', tick);
 })();"#;
 
@@ -432,3 +434,290 @@ pub const PIP_TOGGLE_SCRIPT: &str = r#"(() => {
     target.requestPictureInPicture().catch(() => {});
   }
 })();"#;
+
+
+pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
+  if (!location.hostname.includes('twitch.tv')) return;
+  if (window.__swarmTwitchAdblockActive) return;
+  window.__swarmTwitchAdblockActive = true;
+
+  const toast = (msg) => {
+    let el = document.getElementById('__swarm_tw_toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = '__swarm_tw_toast';
+      el.style.cssText = 'position:fixed;bottom:24px;right:24px;z-index:2147483647;background:rgba(15,18,26,0.92);color:#e2e8f0;border:1px solid rgba(129,140,248,0.55);border-radius:10px;padding:7px 12px;font:600 12px "Segoe UI",system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.45);transition:opacity 180ms ease;pointer-events:none;';
+      (document.body || document.documentElement).appendChild(el);
+    }
+    el.textContent = msg;
+    el.style.opacity = '1';
+    clearTimeout(el.__t);
+    el.__t = setTimeout(() => { el.style.opacity = '0'; }, 2400);
+  };
+
+  // Hide Twitch display / banner / mid-roll ad overlays
+  const injectCss = () => {
+    if (document.getElementById('__swarm_tw_adblock_css')) return;
+    const style = document.createElement('style');
+    style.id = '__swarm_tw_adblock_css';
+    style.textContent = `
+      [data-a-target="video-ad-label"],
+      [data-a-target="video-ad-countdown"],
+      [data-a-target="video-ad-countdown-text"],
+      .stream-display-ad__wrapper,
+      .video-player__overlay .ad-banner,
+      .tw-ad-banner,
+      div[data-test-selector="ad-banner-default-text"],
+      .channel-leaderboard-header-rotating__users {
+        display: none !important;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(style);
+  };
+  injectCss();
+  document.addEventListener('DOMContentLoaded', injectCss, { once: true });
+
+  // VAFT-style HLS playlist interceptor: swaps stitched-ad playlists to clean embed/backup stream
+  const AD_SIGNIFIER = 'stitched-ad';
+  const CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko';
+  const origFetch = window.fetch;
+
+  async function fetchBackupToken(channel) {
+    try {
+      const gqlBody = JSON.stringify({
+        operationName: 'PlaybackAccessToken',
+        extensions: {
+          persistedQuery: {
+            version: 1,
+            sha256Hash: '0828119ded1c13477966434e15800ff57ddacf13ba1911c129dc2200705b0712'
+          }
+        },
+        variables: {
+          isLive: true,
+          login: channel,
+          isVod: false,
+          vodID: '',
+          playerType: 'embed'
+        }
+      });
+      const r = await origFetch('https://gql.twitch.tv/gql', {
+        method: 'POST',
+        headers: { 'Client-ID': CLIENT_ID, 'Content-Type': 'application/json' },
+        body: gqlBody
+      });
+      if (!r.ok) return null;
+      const data = await r.json();
+      return data && data.data && data.data.streamPlaybackAccessToken;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  window.fetch = async function(input, init) {
+    const url = typeof input === 'string' ? input : (input && input.url) || '';
+    const resp = await origFetch.apply(this, arguments);
+
+    if (url.includes('usher.ttvnw.net/api/channel/hls/') || url.includes('.m3u8')) {
+      try {
+        const clone = resp.clone();
+        const text = await clone.text();
+        if (text.includes(AD_SIGNIFIER) || text.includes('twitch-stitched-ad') || text.includes('AMAZON-AD')) {
+          const m = url.match(/\/hls\/([^./?]+)/) || location.pathname.match(/^\/([^/]+)/);
+          const channel = m ? m[1].toLowerCase() : null;
+          if (channel) {
+            const tok = await fetchBackupToken(channel);
+            if (tok && tok.value && tok.signature) {
+              const backupUrl = `https://usher.ttvnw.net/api/channel/hls/${encodeURIComponent(channel)}.m3u8?allow_source=true&fast_bread=true&player_backend=mediaplayer&sig=${encodeURIComponent(tok.signature)}&token=${encodeURIComponent(tok.value)}&p=${Math.floor(Math.random() * 999999)}`;
+              const backupResp = await origFetch(backupUrl);
+              if (backupResp.ok) {
+                const backupText = await backupResp.text();
+                if (!backupText.includes(AD_SIGNIFIER)) {
+                  toast('Swarm Shield: Blocking Twitch ad...');
+                  return new Response(backupText, {
+                    status: 200,
+                    statusText: 'OK',
+                    headers: { 'Content-Type': 'application/vnd.apple.mpegurl' }
+                  });
+                }
+              }
+            }
+          }
+          // Fallback: strip ad DATERANGE tags & ad segments from current playlist
+          const cleaned = text
+            .split('\n')
+            .filter(line => !line.includes(AD_SIGNIFIER) && !line.includes('AMAZON-AD') && !line.includes('twitch-ad'))
+            .join('\n');
+          return new Response(cleaned, {
+            status: resp.status,
+            statusText: resp.statusText,
+            headers: resp.headers
+          });
+        }
+      } catch (_) {}
+    }
+    return resp;
+  };
+})();"#;
+
+pub const FORCE_DARK_APPLY_SCRIPT: &str = r#"(() => {
+  if (document.getElementById('__swarm_force_dark')) return;
+  const style = document.createElement('style');
+  style.id = '__swarm_force_dark';
+  style.textContent = `
+    html {
+      filter: invert(0.92) hue-rotate(180deg) !important;
+      background: #11141b !important;
+    }
+    img, video, picture, canvas, svg, iframe, [style*="background-image"] {
+      filter: invert(1) hue-rotate(180deg) !important;
+    }
+  `;
+  (document.head || document.documentElement).appendChild(style);
+})();"#;
+
+pub const FORCE_DARK_REMOVE_SCRIPT: &str = r#"(() => {
+  const el = document.getElementById('__swarm_force_dark');
+  if (el) el.remove();
+})();"#;
+
+pub fn volume_boost_script(percent: u32) -> String {
+    let gain = (percent.clamp(0, 300) as f64) / 100.0;
+    format!(
+        r#"(() => {{
+  const targetGain = {gain:.2};
+  window.__swarmVolumeGain = targetGain;
+  const applyTo = (el) => {{
+    try {{
+      if (!el.__swarmGain) {{
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        const ctx = window.__swarmAudioCtx || (window.__swarmAudioCtx = new Ctx());
+        const src = ctx.createMediaElementSource(el);
+        const g = ctx.createGain();
+        src.connect(g);
+        g.connect(ctx.destination);
+        el.__swarmGain = g;
+      }}
+      if (window.__swarmAudioCtx && window.__swarmAudioCtx.state === 'suspended') {{
+        window.__swarmAudioCtx.resume().catch(() => {{}});
+      }}
+      el.__swarmGain.gain.value = targetGain;
+    }} catch (_) {{
+      try {{ el.volume = Math.min(1, targetGain); }} catch (__) {{}}
+    }}
+  }};
+  document.querySelectorAll('video, audio').forEach(applyTo);
+}})();"#
+    )
+}
+
+pub fn custom_context_menu_script(search_engine: &str) -> String {
+    let search_prefix = match search_engine {
+        "google" => "https://www.google.com/search?q=",
+        "brave" => "https://search.brave.com/search?q=",
+        "startpage" => "https://www.startpage.com/do/search?q=",
+        _ => "https://duckduckgo.com/?q=",
+    };
+    format!(
+        r#"(() => {{
+  if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
+  if (location.hostname === '127.0.0.1') return;
+  if (window.__swarmCtxMenuActive) return;
+  window.__swarmCtxMenuActive = true;
+
+  const SEARCH_PREFIX = "{search_prefix}";
+  let menu = null;
+
+  const closeMenu = () => {{
+    if (menu) {{ menu.remove(); menu = null; }}
+  }};
+
+  document.addEventListener('click', closeMenu, true);
+  document.addEventListener('scroll', closeMenu, true);
+  document.addEventListener('keydown', (e) => {{ if (e.key === 'Escape') closeMenu(); }}, true);
+
+  document.addEventListener('contextmenu', (e) => {{
+    // Hold Shift+Right-Click to access native menu if needed
+    if (e.shiftKey) return;
+    e.preventDefault();
+    closeMenu();
+
+    const link = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    const img = e.target && e.target.closest ? e.target.closest('img[src]') : null;
+    const sel = (window.getSelection ? window.getSelection().toString() : '').trim();
+    const hasVideo = !!document.querySelector('video');
+
+    const items = [];
+    if (link && link.href && (link.href.startsWith('http://') || link.href.startsWith('https://'))) {{
+      items.push({{ label: 'Open link in new tab', fn: () => window.open(link.href, '_blank') }});
+      items.push({{ label: 'Copy link address', fn: () => navigator.clipboard && navigator.clipboard.writeText(link.href) }});
+      items.push({{ sep: true }});
+    }}
+    if (img && img.src) {{
+      items.push({{ label: 'Open image in new tab', fn: () => window.open(img.src, '_blank') }});
+      items.push({{ label: 'Copy image URL', fn: () => navigator.clipboard && navigator.clipboard.writeText(img.src) }});
+      items.push({{ label: 'Download image', fn: () => {{
+        const a = document.createElement('a');
+        a.href = img.src;
+        a.download = '';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }} }});
+      items.push({{ sep: true }});
+    }}
+    if (sel) {{
+      const shortSel = sel.length > 26 ? sel.slice(0, 26) + '…' : sel;
+      items.push({{ label: 'Copy', fn: () => navigator.clipboard && navigator.clipboard.writeText(sel) }});
+      items.push({{ label: `Search "${{shortSel}}"`, fn: () => window.open(SEARCH_PREFIX + encodeURIComponent(sel), '_blank') }});
+      items.push({{ sep: true }});
+    }}
+    items.push({{ label: 'Back', fn: () => history.back() }});
+    items.push({{ label: 'Forward', fn: () => history.forward() }});
+    items.push({{ label: 'Reload', fn: () => location.reload() }});
+    items.push({{ sep: true }});
+    if (hasVideo) {{
+      items.push({{ label: 'Picture-in-Picture', fn: () => {{
+        const v = document.querySelector('video');
+        if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {{}});
+        else if (v && v.requestPictureInPicture) v.requestPictureInPicture().catch(() => {{}});
+      }} }});
+    }}
+    items.push({{ label: 'Copy page URL', fn: () => navigator.clipboard && navigator.clipboard.writeText(location.href) }});
+
+    menu = document.createElement('div');
+    menu.id = '__swarm_ctx_menu';
+    menu.style.cssText = 'position:fixed;z-index:2147483647;min-width:195px;background:#121723;color:#f3f4f6;border:1px solid #2b354b;border-radius:10px;padding:5px;box-shadow:0 14px 36px rgba(0,0,0,0.6);font:500 12.5px "Segoe UI",system-ui,sans-serif;user-select:none;';
+
+    items.forEach(it => {{
+      if (it.sep) {{
+        const hr = document.createElement('div');
+        hr.style.cssText = 'height:1px;background:#242d40;margin:4px 6px;';
+        menu.appendChild(hr);
+        return;
+      }}
+      const row = document.createElement('div');
+      row.textContent = it.label;
+      row.style.cssText = 'padding:6px 10px;border-radius:7px;cursor:pointer;white-space:nowrap;';
+      row.onmouseenter = () => {{ row.style.background = '#232c42'; }};
+      row.onmouseleave = () => {{ row.style.background = 'transparent'; }};
+      row.onmousedown = (ev) => {{
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeMenu();
+        try {{ it.fn(); }} catch (_) {{}}
+      }};
+      menu.appendChild(row);
+    }});
+
+    (document.body || document.documentElement).appendChild(menu);
+    const mw = menu.offsetWidth || 200;
+    const mh = menu.offsetHeight || 220;
+    const x = Math.min(e.clientX, Math.max(4, window.innerWidth - mw - 6));
+    const y = Math.min(e.clientY, Math.max(4, window.innerHeight - mh - 6));
+    menu.style.left = x + 'px';
+    menu.style.top = y + 'px';
+  }}, true);
+}})();"#
+    )
+}

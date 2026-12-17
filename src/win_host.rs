@@ -6,6 +6,7 @@ pub const CHROME_HEIGHT_BASE: i32 = 82;
 pub const CHROME_HEIGHT_WITH_BM: i32 = 112;
 
 static CHROME_HEIGHT: AtomicI32 = AtomicI32::new(CHROME_HEIGHT_BASE);
+static CHROME_OVERLAY_EXTRA: AtomicI32 = AtomicI32::new(0);
 static PARENT_HWND: AtomicIsize = AtomicIsize::new(0);
 static CHROME_HWND: AtomicIsize = AtomicIsize::new(0);
 static ACTIVE_TAB_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -39,7 +40,8 @@ mod imp {
         GetWindowLongW, GetWindowRect, LoadCursorW, LoadImageW, MoveWindow, RegisterClassW,
         SendMessageW, SetWindowLongW, SetWindowPos, SetWindowsHookExW, ShowWindow, CW_USEDEFAULT,
         GWL_STYLE, HHOOK, ICON_BIG, ICON_SMALL, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE,
-        LR_LOADFROMFILE, SWP_FRAMECHANGED, SWP_NOOWNERZORDER, SWP_NOZORDER, SW_HIDE, SW_SHOW,
+        LR_LOADFROMFILE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER,
+        SW_HIDE, SW_SHOW,
         WH_KEYBOARD, WM_DESTROY, WM_SETICON, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN,
         WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
@@ -118,6 +120,11 @@ mod imp {
                     0x4C => Some(UiCommand::FocusAddressBar),          // Ctrl+L
                     0x52 => Some(UiCommand::Reload),                   // Ctrl+R
                     0x46 => Some(UiCommand::FindInPage),               // Ctrl+F
+                    0x48 => Some(UiCommand::OpenHistory),              // Ctrl+H
+                    0x4A => Some(UiCommand::OpenDownloads),            // Ctrl+J
+                    0x44 if shift => Some(UiCommand::ToggleForceDark), // Ctrl+Shift+D
+                    0x44 => Some(UiCommand::BookmarkActive),           // Ctrl+D
+                    0x4D if shift => Some(UiCommand::ToggleMuteActive),// Ctrl+Shift+M
                     0x42 if shift => Some(UiCommand::ToggleBookmarksBar), // Ctrl+Shift+B
                     x if x == VK_TAB => Some(UiCommand::CycleTab { reverse: shift }),
                     0x31..=0x39 => Some(UiCommand::SwitchTabIndex { index: (vk - 0x31) as usize }),
@@ -267,17 +274,56 @@ mod imp {
 
     pub fn layout_children(parent_hwnd: isize) {
         let (w, h) = client_size(parent_hwnd);
-        let ch = current_chrome_height();
-        let chrome = CHROME_HWND.load(Ordering::SeqCst);
-        if chrome != 0 {
-            unsafe {
-                MoveWindow(chrome as HWND, 0, 0, w, ch, 1);
-            }
-        }
+        let hide_chrome = HIDE_CHROME_FS.load(Ordering::SeqCst);
+        let ch = if hide_chrome { 0 } else { current_chrome_height() };
+        let extra = if hide_chrome { 0 } else { CHROME_OVERLAY_EXTRA.load(Ordering::SeqCst).clamp(0, 360) };
         let active = ACTIVE_TAB_HWND.load(Ordering::SeqCst);
         if active != 0 {
             unsafe {
                 MoveWindow(active as HWND, 0, ch, w, (h - ch).max(1), 1);
+            }
+        }
+        let chrome = CHROME_HWND.load(Ordering::SeqCst);
+        if chrome != 0 {
+            unsafe {
+                if hide_chrome {
+                    ShowWindow(chrome as HWND, SW_HIDE);
+                } else {
+                    ShowWindow(chrome as HWND, SW_SHOW);
+                    SetWindowPos(
+                        chrome as HWND,
+                        std::ptr::null_mut(),
+                        0,
+                        0,
+                        w,
+                        (ch + extra).min(h.max(ch)),
+                        SWP_NOACTIVATE,
+                    );
+                }
+            }
+        }
+    }
+
+    pub fn set_chrome_overlay_extra(extra: i32) {
+        let clamped = extra.clamp(0, 360);
+        if CHROME_OVERLAY_EXTRA.swap(clamped, Ordering::SeqCst) == clamped {
+            return;
+        }
+        let parent = PARENT_HWND.load(Ordering::SeqCst);
+        let (w, h) = client_size(parent);
+        let ch = current_chrome_height();
+        let chrome = CHROME_HWND.load(Ordering::SeqCst);
+        if chrome != 0 {
+            unsafe {
+                SetWindowPos(
+                    chrome as HWND,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    w,
+                    (ch + clamped).min(h.max(ch)),
+                    SWP_NOACTIVATE,
+                );
             }
         }
     }
@@ -295,22 +341,28 @@ mod imp {
     }
 
     static IS_FULLSCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static HIDE_CHROME_FS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     static PREV_RECT: std::sync::Mutex<Option<RECT>> = std::sync::Mutex::new(None);
 
-    pub fn toggle_fullscreen() {
+    pub fn set_fullscreen(entering: bool, hide_chrome: bool) {
         let parent = PARENT_HWND.load(Ordering::SeqCst);
         if parent == 0 {
             return;
         }
         let hwnd = parent as HWND;
-        let entering = !IS_FULLSCREEN.load(Ordering::SeqCst);
+        let was_fs = IS_FULLSCREEN.load(Ordering::SeqCst);
+        HIDE_CHROME_FS.store(entering && hide_chrome, Ordering::SeqCst);
+        CHROME_OVERLAY_EXTRA.store(0, Ordering::SeqCst);
+
         unsafe {
             let style = GetWindowLongW(hwnd, GWL_STYLE);
             if entering {
-                let mut rc = RECT { left: 0, top: 0, right: 1340, bottom: 840 };
-                let _ = GetWindowRect(hwnd, &mut rc);
-                if let Ok(mut g) = PREV_RECT.lock() {
-                    *g = Some(rc);
+                if !was_fs {
+                    let mut rc = RECT { left: 0, top: 0, right: 1340, bottom: 840 };
+                    let _ = GetWindowRect(hwnd, &mut rc);
+                    if let Ok(mut g) = PREV_RECT.lock() {
+                        *g = Some(rc);
+                    }
                 }
                 let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
                 let mut mi: MONITORINFO = std::mem::zeroed();
@@ -325,12 +377,11 @@ mod imp {
                         mr.top,
                         mr.right - mr.left,
                         mr.bottom - mr.top,
-                        SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOZORDER,
+                        SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
                     );
                     IS_FULLSCREEN.store(true, Ordering::SeqCst);
-                    layout_children(parent);
                 }
-            } else {
+            } else if was_fs {
                 SetWindowLongW(hwnd, GWL_STYLE, style | (WS_OVERLAPPEDWINDOW as i32));
                 let rc = PREV_RECT.lock().ok().and_then(|g| *g).unwrap_or(RECT {
                     left: 80,
@@ -348,9 +399,14 @@ mod imp {
                     SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOZORDER,
                 );
                 IS_FULLSCREEN.store(false, Ordering::SeqCst);
-                layout_children(parent);
             }
         }
+        layout_children(parent);
+    }
+
+    pub fn toggle_fullscreen() {
+        let entering = !IS_FULLSCREEN.load(Ordering::SeqCst);
+        set_fullscreen(entering, entering);
     }
 
     pub fn focus_chrome() {
@@ -387,7 +443,7 @@ mod imp {
         if hwnd != 0 {
             let parent = PARENT_HWND.load(Ordering::SeqCst);
             let (w, h) = client_size(parent);
-            let ch = current_chrome_height();
+            let ch = if HIDE_CHROME_FS.load(Ordering::SeqCst) { 0 } else { current_chrome_height() };
             unsafe {
                 MoveWindow(hwnd as HWND, 0, ch, w, (h - ch).max(1), 1);
                 ShowWindow(hwnd as HWND, SW_SHOW);
@@ -400,8 +456,10 @@ mod imp {
 mod imp {
     pub fn create_main_window(_show_bookmarks_bar: bool) -> isize { 0 }
     pub fn client_size(_parent_hwnd: isize) -> (i32, i32) { (1340, 840) }
+    pub fn set_chrome_overlay_extra(_extra: i32) {}
     pub fn set_chrome_height(_height: i32) {}
     pub fn set_chrome_hwnd(_hwnd: isize) {}
+    pub fn set_fullscreen(_entering: bool, _hide_chrome: bool) {}
     pub fn toggle_fullscreen() {}
     pub fn focus_chrome() {}
     pub fn destroy_child_hwnd(_hwnd: isize) {}

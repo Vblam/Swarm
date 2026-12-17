@@ -132,6 +132,41 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
   }}
   .bm-chip:hover {{ color: var(--text); background: rgba(255,255,255,0.08); border-color: var(--border); }}
   .bm-chip img {{ width: 12px; height: 12px; border-radius: 2px; }}
+  .btn.active-accent {{
+    color: #fff; background: rgba(99,102,241,0.22); border-color: rgba(99,102,241,0.55);
+  }}
+  .overlay-wrap {{
+    position: fixed; left: 0; right: 0; z-index: 999; pointer-events: none;
+  }}
+  .suggest-box {{
+    pointer-events: auto; display: none; margin: 4px 170px 0 154px;
+    background: #121723; border: 1px solid #2b354b; border-radius: 10px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.65); padding: 4px; overflow: hidden;
+  }}
+  .suggest-box.show {{ display: block; }}
+  .sug-row {{
+    display: flex; align-items: center; gap: 9px; padding: 6px 10px;
+    border-radius: 7px; cursor: pointer; font-size: 12.5px; color: var(--text);
+  }}
+  .sug-row:hover, .sug-row.sel {{ background: #222b40; }}
+  .sug-row img {{ width: 14px; height: 14px; border-radius: 3px; flex-shrink: 0; }}
+  .sug-title {{ font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 45%; }}
+  .sug-url {{ color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }}
+  .sug-badge {{ font-size: 10px; color: #a5b4fc; background: rgba(99,102,241,0.16); padding: 1px 6px; border-radius: 999px; flex-shrink: 0; }}
+  .vol-pop {{
+    pointer-events: auto; display: none; position: fixed; right: 138px;
+    width: 245px; background: #121723; border: 1px solid #2b354b; border-radius: 11px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.65); padding: 10px 12px; color: var(--text);
+  }}
+  .vol-pop.show {{ display: block; }}
+  .vol-head {{ display: flex; justify-content: space-between; align-items: center; font-size: 12px; margin-bottom: 8px; }}
+  .vol-slider {{ width: 100%; accent-color: var(--accent); cursor: pointer; }}
+  .vol-presets {{ display: flex; gap: 5px; margin-top: 8px; }}
+  .vol-chip {{
+    flex: 1; padding: 4px 0; border-radius: 7px; border: 1px solid var(--border);
+    background: var(--surface); color: var(--muted); font-size: 11px; cursor: pointer;
+  }}
+  .vol-chip:hover {{ color: var(--text); border-color: var(--accent); }}
 </style>
 </head>
 <body>
@@ -147,7 +182,9 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
       <input class="addr-input" id="addrInput" type="text" placeholder="Search or type a URL..." autocomplete="off" spellcheck="false">
     </form>
     <button class="btn" id="pipBtn" title="Picture-in-Picture (Alt+P)">⧉</button>
-    <button class="btn" id="bmBtn" title="Bookmark current tab">★</button>
+    <button class="btn" id="volBtn" title="Volume Booster (0-300%)">🔊</button>
+    <button class="btn" id="darkBtn" title="Force Dark Mode for this site (Ctrl+Shift+D)">🌙</button>
+    <button class="btn" id="bmBtn" title="Bookmark current tab (Ctrl+D)">★</button>
     <button class="btn" id="dlBtn" title="Downloads">↓</button>
     <button class="btn shield-on" id="shieldBtn" title="Toggle Swarm Shields">🛡 ON</button>
     <button class="btn upd" id="updBtn" title="Update available">Update</button>
@@ -155,6 +192,19 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
     <div class="load-bar" id="loadBar"></div>
   </div>
   <div class="bm-row" id="bmRow"></div>
+  <div class="overlay-wrap" id="overlayWrap">
+    <div class="suggest-box" id="suggestBox"></div>
+    <div class="vol-pop" id="volPop">
+      <div class="vol-head"><strong>Tab Volume Booster</strong><span id="volVal">100%</span></div>
+      <input class="vol-slider" id="volSlider" type="range" min="0" max="300" step="5" value="100" />
+      <div class="vol-presets">
+        <button class="vol-chip" data-v="100">100%</button>
+        <button class="vol-chip" data-v="150">150%</button>
+        <button class="vol-chip" data-v="200">200%</button>
+        <button class="vol-chip" data-v="300">300%</button>
+      </div>
+    </div>
+  </div>
 
 <script>
 const API = "http://127.0.0.1:{port}";
@@ -330,6 +380,18 @@ function renderTabs(data) {{
     updBtn.style.display = 'none';
   }}
 
+  const darkBtn = document.getElementById('darkBtn');
+  darkBtn.classList.toggle('active-accent', !!data.active_dark);
+
+  const vol = typeof data.active_volume === 'number' ? data.active_volume : 100;
+  const volBtn = document.getElementById('volBtn');
+  volBtn.textContent = vol > 100 ? `🔊 ${{vol}}%` : (vol === 0 ? '🔇' : '🔊');
+  volBtn.classList.toggle('active-accent', vol > 100);
+  if (!document.getElementById('volPop').classList.contains('show')) {{
+    document.getElementById('volSlider').value = vol;
+    document.getElementById('volVal').textContent = `${{vol}}%`;
+  }}
+
   renderBookmarksBar(data.show_bookmarks_bar, data.bookmarks);
 }}
 
@@ -377,17 +439,157 @@ document.getElementById('addrForm').onsubmit = async (e) => {{
   const input = document.getElementById('addrInput');
   const raw = input.value.trim();
   if (!raw) return;
+  closeOverlays();
   input.blur();
   await api('POST', '/api/tabs/navigate', {{ input: raw }});
   setTimeout(refresh, 200);
 }};
+
+let suggestions = [];
+let sugIdx = -1;
+let overlayOpen = 0;
+
+function setOverlay(extraPx) {{
+  const px = Math.max(0, Math.min(340, Math.round(extraPx || 0)));
+  if (px === overlayOpen) return;
+  overlayOpen = px;
+  api('POST', '/api/chrome/overlay', {{ extra_height: px }}).catch(() => {{}});
+}}
+
+function closeOverlays() {{
+  document.getElementById('suggestBox').classList.remove('show');
+  document.getElementById('volPop').classList.remove('show');
+  suggestions = [];
+  sugIdx = -1;
+  setOverlay(0);
+}}
+
+function renderSuggestions() {{
+  const box = document.getElementById('suggestBox');
+  if (!suggestions.length) {{
+    box.classList.remove('show');
+    if (!document.getElementById('volPop').classList.contains('show')) setOverlay(0);
+    return;
+  }}
+  box.innerHTML = '';
+  suggestions.forEach((s, i) => {{
+    const row = document.createElement('div');
+    row.className = 'sug-row' + (i === sugIdx ? ' sel' : '');
+    const fav = faviconFor(s.url);
+    if (fav) {{
+      const img = document.createElement('img');
+      img.src = fav;
+      img.onerror = () => img.remove();
+      row.appendChild(img);
+    }}
+    const title = document.createElement('span');
+    title.className = 'sug-title';
+    title.textContent = s.title || s.url;
+    const urlEl = document.createElement('span');
+    urlEl.className = 'sug-url';
+    urlEl.textContent = s.url;
+    const badge = document.createElement('span');
+    badge.className = 'sug-badge';
+    badge.textContent = s.kind === 'bookmark' ? '★' : (s.kind === 'history' ? 'History' : 'Site');
+    row.append(title, urlEl, badge);
+    row.onmousedown = (e) => {{
+      e.preventDefault();
+      closeOverlays();
+      document.getElementById('addrInput').blur();
+      api('POST', '/api/tabs/navigate', {{ input: s.url }}).then(() => setTimeout(refresh, 150));
+    }};
+    box.appendChild(row);
+  }});
+  box.classList.add('show');
+  setOverlay(suggestions.length * 32 + 18);
+}}
+
+let sugTimer = null;
+const addrEl = document.getElementById('addrInput');
+addrEl.addEventListener('input', () => {{
+  const q = addrEl.value.trim();
+  clearTimeout(sugTimer);
+  if (!q) {{
+    suggestions = [];
+    sugIdx = -1;
+    renderSuggestions();
+    return;
+  }}
+  sugTimer = setTimeout(async () => {{
+    try {{
+      const r = await api('POST', '/api/suggest', {{ q }});
+      suggestions = r.suggestions || [];
+      sugIdx = -1;
+      renderSuggestions();
+    }} catch (_) {{}}
+  }}, 70);
+}});
+
+addrEl.addEventListener('keydown', (e) => {{
+  if (!suggestions.length) {{
+    if (e.key === 'Escape') {{ closeOverlays(); addrEl.blur(); }}
+    return;
+  }}
+  if (e.key === 'ArrowDown') {{
+    e.preventDefault();
+    sugIdx = (sugIdx + 1) % suggestions.length;
+    addrEl.value = suggestions[sugIdx].url;
+    renderSuggestions();
+  }} else if (e.key === 'ArrowUp') {{
+    e.preventDefault();
+    sugIdx = (sugIdx - 1 + suggestions.length) % suggestions.length;
+    addrEl.value = suggestions[sugIdx].url;
+    renderSuggestions();
+  }} else if (e.key === 'Escape') {{
+    e.preventDefault();
+    closeOverlays();
+    addrEl.blur();
+  }}
+}});
+
+addrEl.addEventListener('blur', () => {{
+  setTimeout(() => {{
+    if (!document.getElementById('volPop').classList.contains('show')) closeOverlays();
+  }}, 120);
+}});
+
+document.getElementById('darkBtn').onclick = () => api('POST', '/api/tabs/dark_mode', {{}}).then(refresh);
+
+document.getElementById('volBtn').onclick = (e) => {{
+  e.stopPropagation();
+  const pop = document.getElementById('volPop');
+  const open = !pop.classList.contains('show');
+  document.getElementById('suggestBox').classList.remove('show');
+  pop.classList.toggle('show', open);
+  setOverlay(open ? 120 : 0);
+}};
+
+const volSlider = document.getElementById('volSlider');
+const applyVol = (v) => {{
+  const pct = Math.max(0, Math.min(300, Number(v) || 100));
+  volSlider.value = pct;
+  document.getElementById('volVal').textContent = `${{pct}}%`;
+  api('POST', '/api/tabs/volume', {{ percent: pct }}).then(refresh);
+}};
+volSlider.oninput = () => applyVol(volSlider.value);
+document.querySelectorAll('.vol-chip').forEach(btn => {{
+  btn.onclick = () => applyVol(btn.dataset.v);
+}});
+
+document.addEventListener('click', (e) => {{
+  const pop = document.getElementById('volPop');
+  if (pop.classList.contains('show') && !pop.contains(e.target) && e.target.id !== 'volBtn') {{
+    closeOverlays();
+  }}
+}});
+
 
 document.getElementById('addrInput').onfocus = function() {{
   this.select();
 }};
 
 refresh();
-setInterval(refresh, 400);
+setInterval(refresh, 750);
 </script>
 </body>
 </html>

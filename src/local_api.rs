@@ -27,6 +27,7 @@ pub struct TabSummary {
     pub can_go_back: bool,
     pub can_go_forward: bool,
     pub muted: bool,
+    pub volume: u32,
     #[serde(skip)]
     pub hwnd: Option<isize>,
 }
@@ -62,6 +63,12 @@ pub enum UiCommand {
     FindInPage,
     TogglePiP,
     ToggleFullscreen,
+    OpenHistory,
+    OpenDownloads,
+    BookmarkActive,
+    ToggleMuteActive,
+    ToggleForceDark,
+    SetActiveVolume { percent: u32 },
     NavigateActive { url: String },
     GoBack,
     GoForward,
@@ -253,6 +260,24 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
         ("GET", "/api/tabs") => {
             if let Ok(st) = state.lock() {
                 let active_downloads = st.downloads.iter().filter(|d| d.in_progress && !d.complete && !d.canceled).count();
+                let active_url = st
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == st.active_tab_id)
+                    .map(|t| t.url.clone())
+                    .unwrap_or_default();
+                let active_host = url::Url::parse(&active_url)
+                    .ok()
+                    .and_then(|u| u.host_str().map(|h| h.to_lowercase()))
+                    .unwrap_or_default();
+                let active_dark = !active_host.is_empty()
+                    && st.settings.force_dark_sites.iter().any(|d| d == &active_host);
+                let active_volume = st
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == st.active_tab_id)
+                    .map(|t| t.volume)
+                    .unwrap_or(100);
                 let payload = serde_json::json!({
                     "active_id": st.active_tab_id,
                     "tabs": st.tabs,
@@ -261,6 +286,8 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
                     "bookmarks": st.bookmarks,
                     "theme": st.settings.theme,
                     "active_downloads": active_downloads,
+                    "active_dark": active_dark,
+                    "active_volume": active_volume,
                     "has_update": st.update_info.is_some(),
                     "update_version": st.update_info.as_ref().map(|u| u.version.clone()),
                 });
@@ -356,6 +383,107 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
                 "downloads" => dispatch_ui(&state, UiCommand::NewTab { url: Some(format!("{home_url}#downloads")), activate: true }),
                 "pip" => dispatch_ui(&state, UiCommand::TogglePiP),
                 _ => {}
+            }
+            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+        }
+
+
+        ("POST", "/api/chrome/overlay") => {
+            let extra = json_body
+                .get("extra_height")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0) as i32;
+            win_host::set_chrome_overlay_extra(extra);
+            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+        }
+
+        ("POST", "/api/suggest") => {
+            let q = json_body
+                .get("q")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_lowercase();
+            let mut results: Vec<serde_json::Value> = Vec::new();
+            let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+            if !q.is_empty() {
+                if let Ok(st) = state.lock() {
+                    for b in &st.bookmarks {
+                        if results.len() >= 6 { break; }
+                        if b.title.to_lowercase().contains(&q) || b.url.to_lowercase().contains(&q) {
+                            if seen.insert(b.url.clone()) {
+                                results.push(serde_json::json!({
+                                    "kind": "bookmark",
+                                    "title": b.title,
+                                    "url": b.url,
+                                }));
+                            }
+                        }
+                    }
+                    for h in st.history.entries.iter().rev().take(80) {
+                        if results.len() >= 6 { break; }
+                        if h.title.to_lowercase().contains(&q) || h.url.to_lowercase().contains(&q) {
+                            if seen.insert(h.url.clone()) {
+                                results.push(serde_json::json!({
+                                    "kind": "history",
+                                    "title": h.title,
+                                    "url": h.url,
+                                }));
+                            }
+                        }
+                    }
+                }
+                const TOP_SITES: &[(&str, &str)] = &[
+                    ("YouTube", "https://www.youtube.com/"),
+                    ("Twitch", "https://www.twitch.tv/"),
+                    ("Kick", "https://kick.com/"),
+                    ("GitHub", "https://github.com/"),
+                    ("Reddit", "https://www.reddit.com/"),
+                    ("X (Twitter)", "https://x.com/"),
+                    ("Google", "https://www.google.com/"),
+                    ("Discord", "https://discord.com/app"),
+                    ("Spotify", "https://open.spotify.com/"),
+                    ("Netflix", "https://www.netflix.com/"),
+                ];
+                for (title, u) in TOP_SITES {
+                    if results.len() >= 6 { break; }
+                    if title.to_lowercase().contains(&q) || u.to_lowercase().contains(&q) {
+                        if seen.insert((*u).to_string()) {
+                            results.push(serde_json::json!({
+                                "kind": "site",
+                                "title": title,
+                                "url": u,
+                            }));
+                        }
+                    }
+                }
+            }
+            let payload = serde_json::json!({ "suggestions": results });
+            send_response(&mut stream, "200 OK", &payload.to_string());
+        }
+
+        ("POST", "/api/tabs/volume") => {
+            let percent = json_body
+                .get("percent")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(100)
+                .clamp(0, 300) as u32;
+            dispatch_ui(&state, UiCommand::SetActiveVolume { percent });
+            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+        }
+
+        ("POST", "/api/tabs/dark_mode") => {
+            dispatch_ui(&state, UiCommand::ToggleForceDark);
+            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+        }
+
+        ("POST", "/api/system/default_browser") => {
+            #[cfg(target_os = "windows")]
+            {
+                let _ = std::process::Command::new("cmd")
+                    .args(["/C", "start", "", "ms-settings:defaultapps"])
+                    .spawn();
             }
             send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
         }
