@@ -757,9 +757,24 @@ wrap_download_handler! {
 
             if let Ok(mut st) = self.rt.app_state.lock() {
                 if let Some(entry) = st.downloads.iter_mut().find(|d| d.id == id) {
-                    entry.received_bytes = received;
-                    entry.total_bytes = total;
-                    entry.percent = pct;
+                    let mut final_received = received;
+                    let mut final_total = total;
+                    if complete {
+                        if let Ok(meta) = std::fs::metadata(&entry.full_path) {
+                            let disk_len = meta.len() as i64;
+                            if disk_len > final_received {
+                                final_received = disk_len;
+                            }
+                            if final_total <= 0 || disk_len > final_total {
+                                final_total = disk_len;
+                            }
+                        } else if final_total <= 0 && final_received > 0 {
+                            final_total = final_received;
+                        }
+                    }
+                    entry.received_bytes = final_received;
+                    entry.total_bytes = final_total;
+                    entry.percent = if complete { 100 } else { pct };
                     entry.complete = complete;
                     entry.canceled = canceled;
                     entry.in_progress = in_progress;
@@ -894,11 +909,6 @@ wrap_load_handler! {
                 .lock()
                 .map(|st| st.settings.clone())
                 .unwrap_or_default();
-            if settings.hardware_video_decode && url.contains("youtube.com") {
-                let hw_cs = CefString::from(privacy::HW_VIDEO_CODEC_SCRIPT);
-                let hw_url = CefString::from("swarm://hw_video_codec.js");
-                frame.execute_java_script(Some(&hw_cs), Some(&hw_url), 0);
-            }
             if settings.enable_adblock {
                 let is_wl = self
                     .rt
@@ -1241,7 +1251,7 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            log_startup("CEF context initialized — creating Swarm v0.3.8 multi-tab host");
+            log_startup("CEF context initialized — creating Swarm v0.3.9 multi-tab host");
             let (show_bm, restore_sess, port, token) = self
                 .rt
                 .app_state
@@ -1373,6 +1383,15 @@ fn main() {
     let args = Args::new();
     let main_args = args.as_main_args();
 
+    // Exit immediately into CEF subprocess mode (GPU / Renderer / Utility / Network)
+    // BEFORE loading 70k adblock rules, bookmarks, or local API state!
+    let ret = execute_process(Some(main_args), None, std::ptr::null_mut());
+    if ret >= 0 {
+        std::process::exit(ret);
+    }
+
+    log_startup("v0.3.9 main() browser process entered — initializing Swarm");
+
     let user_settings = load_settings();
     let auto_check_updates = user_settings.auto_check_updates;
     let update_repo = user_settings.update_repo.clone();
@@ -1396,14 +1415,6 @@ fn main() {
 
     let initial_url = Arc::new(Mutex::new(String::from("about:blank")));
     let mut app = SwarmApp::new(user_settings.clone(), initial_url.clone(), rt.clone());
-
-    if std::env::args().len() <= 1 {
-        log_startup("v0.3.8 main() entered — api_hash called, running execute_process");
-    }
-    let ret = execute_process(Some(main_args), Some(&mut app), std::ptr::null_mut());
-    if ret >= 0 {
-        std::process::exit(ret);
-    }
 
     // Main browser process only: register CEF UI dispatcher + global keyboard shortcuts
     {
@@ -1497,7 +1508,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.3.8 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.3.9 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),

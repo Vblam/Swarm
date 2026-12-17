@@ -260,7 +260,29 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
 
         ("GET", "/api/tabs") => {
             if let Ok(st) = state.lock() {
-                let active_downloads = st.downloads.iter().filter(|d| d.in_progress && !d.complete && !d.canceled).count();
+                let active_dl_list: Vec<&DownloadEntry> = st
+                    .downloads
+                    .iter()
+                    .filter(|d| d.in_progress && !d.complete && !d.canceled)
+                    .collect();
+                let active_downloads = active_dl_list.len();
+                let download_progress: i32 = if active_downloads == 0 {
+                    0
+                } else {
+                    let total_sum: i64 = active_dl_list.iter().filter(|d| d.total_bytes > 0).map(|d| d.total_bytes).sum();
+                    let recv_sum: i64 = active_dl_list.iter().filter(|d| d.total_bytes > 0).map(|d| d.received_bytes).sum();
+                    if total_sum > 0 {
+                        ((recv_sum.saturating_mul(100)) / total_sum).clamp(0, 100) as i32
+                    } else {
+                        let known: Vec<i32> = active_dl_list.iter().map(|d| d.percent).filter(|&p| p >= 0).collect();
+                        if !known.is_empty() {
+                            (known.iter().sum::<i32>() / known.len() as i32).clamp(0, 100)
+                        } else {
+                            -1
+                        }
+                    }
+                };
+                let download_done_count = st.downloads.iter().filter(|d| d.complete).count();
                 let active_url = st
                     .tabs
                     .iter()
@@ -287,6 +309,8 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
                     "bookmarks": st.bookmarks,
                     "theme": st.settings.theme,
                     "active_downloads": active_downloads,
+                    "download_progress": download_progress,
+                    "download_done_count": download_done_count,
                     "active_dark": active_dark,
                     "active_volume": active_volume,
                     "has_update": st.update_info.is_some(),
@@ -495,14 +519,33 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
         }
 
         ("POST", "/api/downloads/open_folder") => {
+            let req_path = json_body
+                .get("path")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
             let dl_dir = state
                 .lock()
                 .ok()
                 .map(|s| s.settings.download_dir.clone())
                 .unwrap_or_else(|| ".".to_string());
+            let _ = std::fs::create_dir_all(&dl_dir);
             #[cfg(target_os = "windows")]
             {
-                let _ = std::process::Command::new("explorer").arg(&dl_dir).spawn();
+                if let Some(file_path) = req_path {
+                    let norm = file_path.replace('/', "\\");
+                    if std::path::Path::new(&norm).exists() {
+                        let _ = std::process::Command::new("explorer.exe")
+                            .arg(format!("/select,{norm}"))
+                            .spawn();
+                    } else {
+                        let norm_dir = dl_dir.replace('/', "\\");
+                        let _ = std::process::Command::new("explorer.exe").arg(&norm_dir).spawn();
+                    }
+                } else {
+                    let norm_dir = dl_dir.replace('/', "\\");
+                    let _ = std::process::Command::new("explorer.exe").arg(&norm_dir).spawn();
+                }
             }
             send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
         }

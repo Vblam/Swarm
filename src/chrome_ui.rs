@@ -106,7 +106,26 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
   .btn.dim {{ opacity: 0.38; }}
   .btn.shield-on {{ border-color: rgba(34,197,94,0.55); color: #bbf7d0; }}
   .btn.shield-off {{ border-color: rgba(239,68,68,0.55); color: #fecaca; }}
-  .btn.dl-active {{ border-color: var(--accent); color: #c7d2fe; }}
+  .btn.dl-btn {{ position: relative; overflow: hidden; }}
+  .btn.dl-active {{ border-color: var(--accent); color: #e0e7ff; background: rgba(99,102,241,0.16); padding: 0 10px; }}
+  .btn.dl-done {{ border-color: rgba(34,197,94,0.7); color: #bbf7d0; background: rgba(34,197,94,0.16); }}
+  .dl-bar-track {{
+    position: absolute; left: 0; right: 0; bottom: 0; height: 3px;
+    background: rgba(255,255,255,0.12); display: none; pointer-events: none;
+  }}
+  .btn.dl-active .dl-bar-track {{ display: block; }}
+  .dl-bar-fill {{
+    height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), #a5b4fc);
+    transition: width .25s ease;
+  }}
+  .dl-bar-fill.indet {{
+    width: 45%;
+    animation: dlSlide 1s ease-in-out infinite alternate;
+  }}
+  @keyframes dlSlide {{
+    0% {{ transform: translateX(0%); }}
+    100% {{ transform: translateX(130%); }}
+  }}
   .btn.upd {{ background: var(--accent); border-color: #818cf8; color: #fff; display: none; }}
   .addr-form {{ flex: 1; display: flex; }}
   .addr-input {{
@@ -185,7 +204,7 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
     <button class="btn" id="volBtn" title="Volume Booster (0-300%)">🔊</button>
     <button class="btn" id="darkBtn" title="Force Dark Mode for this site (Ctrl+Shift+D)">🌙</button>
     <button class="btn" id="bmBtn" title="Bookmark current tab (Ctrl+D)">★</button>
-    <button class="btn" id="dlBtn" title="Downloads">↓</button>
+    <button class="btn dl-btn" id="dlBtn" title="Downloads"><span id="dlLabel">↓</span><span class="dl-bar-track"><span class="dl-bar-fill" id="dlBarFill"></span></span></button>
     <button class="btn shield-on" id="shieldBtn" title="Toggle Swarm Shields">🛡 ON</button>
     <button class="btn upd" id="updBtn" title="Update available">Update</button>
     <button class="btn" id="setBtn" title="Swarm Settings">⚙</button>
@@ -214,6 +233,8 @@ let activeTabId = 0;
 let lastActiveUrl = "";
 let lastTabsSig = "";
 let lastBmSig = "";
+let lastDlDoneCount = -1;
+let dlDoneTimer = null;
 
 const THEME_ACCENTS = {{
   indigo: '#6366f1',
@@ -373,9 +394,42 @@ function renderTabs(data) {{
   shieldBtn.className = 'btn ' + (on ? 'shield-on' : 'shield-off');
 
   const dlBtn = document.getElementById('dlBtn');
+  const dlLabel = document.getElementById('dlLabel');
+  const dlBarFill = document.getElementById('dlBarFill');
   const activeDls = data.active_downloads || 0;
-  dlBtn.textContent = activeDls > 0 ? `↓ ${{activeDls}}` : '↓';
-  dlBtn.className = 'btn' + (activeDls > 0 ? ' dl-active' : '');
+  const dlProg = typeof data.download_progress === 'number' ? data.download_progress : -1;
+  const dlDone = data.download_done_count || 0;
+
+  if (lastDlDoneCount >= 0 && dlDone > lastDlDoneCount && activeDls === 0) {{
+    dlBtn.classList.add('dl-done');
+    dlLabel.textContent = '✓';
+    if (dlDoneTimer) clearTimeout(dlDoneTimer);
+    dlDoneTimer = setTimeout(() => {{
+      dlBtn.classList.remove('dl-done');
+      if ((data.active_downloads || 0) === 0) dlLabel.textContent = '↓';
+    }}, 3500);
+  }}
+  lastDlDoneCount = dlDone;
+
+  if (activeDls > 0) {{
+    dlBtn.className = 'btn dl-btn dl-active';
+    if (dlProg >= 0) {{
+      dlLabel.textContent = activeDls > 1 ? `↓ ${{activeDls}} · ${{dlProg}}%` : `↓ ${{dlProg}}%`;
+      dlBarFill.classList.remove('indet');
+      dlBarFill.style.width = `${{Math.max(6, dlProg)}}%`;
+    }} else {{
+      dlLabel.textContent = `↓ ${{activeDls}}`;
+      dlBarFill.classList.add('indet');
+      dlBarFill.style.width = '';
+    }}
+  }} else {{
+    dlBtn.classList.remove('dl-active');
+    dlBarFill.classList.remove('indet');
+    dlBarFill.style.width = '0%';
+    if (!dlBtn.classList.contains('dl-done')) {{
+      dlLabel.textContent = '↓';
+    }}
+  }}
 
   const updBtn = document.getElementById('updBtn');
   if (data.has_update) {{

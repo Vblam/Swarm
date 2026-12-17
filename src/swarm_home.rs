@@ -415,6 +415,14 @@ function renderBookmarks(items) {{
 }}
 
 
+function formatBytes(b) {{
+  const n = Number(b) || 0;
+  if (n < 1024) return `${{n}} B`;
+  if (n < 1024 * 1024) return `${{(n / 1024).toFixed(1)}} KB`;
+  if (n < 1024 * 1024 * 1024) return `${{(n / (1024 * 1024)).toFixed(2)}} MB`;
+  return `${{(n / (1024 * 1024 * 1024)).toFixed(2)}} GB`;
+}}
+
 function renderDownloads(items) {{
   const el = document.getElementById('dlList');
   if (!el) return;
@@ -424,13 +432,23 @@ function renderDownloads(items) {{
   }}
   items.forEach(d => {{
     const row = document.createElement('div'); row.className = 'list-item';
+    const isActive = d.in_progress && !d.complete && !d.canceled;
     const pct = d.complete ? 'Done' : (d.canceled ? 'Canceled' : (d.percent >= 0 ? `${{d.percent}}%` : 'Downloading...'));
-    const mb = (d.received_bytes / (1024 * 1024)).toFixed(1);
+    const sizeText = d.total_bytes > 0 && isActive
+      ? `${{formatBytes(d.received_bytes)}} / ${{formatBytes(d.total_bytes)}}`
+      : formatBytes(d.received_bytes > 0 ? d.received_bytes : d.total_bytes);
     const info = document.createElement('div');
     info.style.flex = '1';
-    info.innerHTML = `<div style="font-weight:600"></div><div class="muted">${{mb}} MB &middot; ${{pct}}</div>`;
+    const barHtml = isActive
+      ? `<div style="height:5px;border-radius:999px;background:rgba(255,255,255,0.08);margin-top:6px;overflow:hidden"><div style="height:100%;width:${{Math.max(4, d.percent || 0)}}%;background:var(--accent);transition:width .25s"></div></div>`
+      : '';
+    info.innerHTML = `<div style="font-weight:600"></div><div class="muted">${{sizeText}} &middot; ${{pct}}</div>${{barHtml}}`;
     info.firstChild.textContent = d.filename || d.url;
-    row.appendChild(info);
+    const showBtn = document.createElement('button');
+    showBtn.className = 'btn ghost';
+    showBtn.textContent = 'Show in folder';
+    showBtn.onclick = () => api('POST', '/api/downloads/open_folder', {{ path: d.full_path }}).then(() => toast('Opened in Explorer'));
+    row.append(info, showBtn);
     el.appendChild(row);
   }});
 }}
@@ -447,20 +465,7 @@ function renderHistory(items) {{
     const del = document.createElement('button'); del.className = 'btn ghost'; del.textContent = '×';
     del.onclick = async () => {{
       await api('POST', '/api/history/delete', {{ id: h.id }});
-      
-const openDlBtn = document.getElementById('openDlFolderBtn');
-if (openDlBtn) {{
-  openDlBtn.onclick = () => api('POST', '/api/downloads/open_folder', {{}}).then(() => toast('Opened Downloads folder'));
-}}
-
-loadState();
-(function() {{
-  const h = (location.hash || '').replace('#', '').toLowerCase();
-  if (h) {{
-    const btn = document.querySelector('#nav button[data-tab="' + h + '"]');
-    if (btn) btn.click();
-  }}
-}})();
+      loadState();
     }};
     row.append(a, del); el.appendChild(row);
   }});
@@ -639,7 +644,26 @@ async function runInstall() {{
 document.getElementById('installUpdBtn').onclick = runInstall;
 document.getElementById('bannerInstallBtn').onclick = runInstall;
 
+const openDlBtn = document.getElementById('openDlFolderBtn');
+if (openDlBtn) {{
+  openDlBtn.onclick = () => api('POST', '/api/downloads/open_folder', {{}}).then(() => toast('Opened Downloads folder'));
+}}
+
+(function() {{
+  const h = (location.hash || '').replace('#', '').toLowerCase();
+  if (h) {{
+    const btn = document.querySelector('#nav button[data-tab="' + h + '"]');
+    if (btn) btn.click();
+  }}
+}})();
+
 loadState();
+setInterval(() => {{
+  const dlPanel = document.getElementById('tab-downloads');
+  if (dlPanel && dlPanel.classList.contains('active')) {{
+    loadState();
+  }}
+}}, 1200);
 </script>
 </body>
 </html>
