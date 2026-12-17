@@ -228,9 +228,9 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            log_startup("CEF context initialized — creating main browser window");
+            log_startup("CEF context initialized — creating Chrome-style Swarm browser window");
             let window_info = WindowInfo {
-                runtime_style: RuntimeStyle::ALLOY,
+                runtime_style: RuntimeStyle::CHROME,
                 ..Default::default()
             }
             .set_as_popup(Default::default(), "Swarm");
@@ -291,6 +291,9 @@ fn main() {
     let main_args = args.as_main_args();
 
     let user_settings = load_settings();
+    let auto_check_updates = user_settings.auto_check_updates;
+    let update_repo = user_settings.update_repo.clone();
+
     let ab = AdblockEngine::load();
     ab.set_enabled(user_settings.enable_adblock);
     ab.set_whitelist(user_settings.adblock_whitelist.clone());
@@ -309,7 +312,7 @@ fn main() {
     let mut app = SwarmApp::new(user_settings, start_url, blocker);
 
     if std::env::args().len() <= 1 {
-        log_startup("v0.2.2 main() entered — api_hash called, running execute_process");
+        log_startup("v0.2.3 main() entered — api_hash called, running execute_process");
     }
     // Handle Chromium helper subprocesses (renderer / GPU / utility) — all run as swarm.exe
     let ret = execute_process(Some(main_args), Some(&mut app), std::ptr::null_mut());
@@ -325,7 +328,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.2.2 starting | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.2.3 starting | exe_dir={} | has_libcef={} | has_locales={} ===",
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),
         locales_dir.exists()
@@ -357,6 +360,18 @@ fn main() {
     if ok != 1 {
         log_startup(&format!("ERROR: CEF initialize() failed with code {ok}"));
         std::process::exit(1);
+    }
+
+    // Non-blocking background update check (logs available releases to cef_startup.log)
+    if auto_check_updates && !update_repo.trim().is_empty() {
+        std::thread::spawn(move || match updater::check_github_release(&update_repo) {
+            Ok(Some(info)) => log_startup(&format!(
+                "Update available: v{} ({})",
+                info.version, info.notes_url
+            )),
+            Ok(None) => log_startup("Swarm is up to date"),
+            Err(e) => log_startup(&format!("Update check skipped: {e}")),
+        });
     }
 
     log_startup("CEF initialize() succeeded — entering message loop");
