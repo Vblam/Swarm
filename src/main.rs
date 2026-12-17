@@ -9,12 +9,12 @@ mod extensions;
 mod history;
 mod local_api;
 mod newtab_tiles;
-#[allow(dead_code)]
 mod privacy;
 #[allow(dead_code)]
 mod session;
 mod settings;
 mod swarm_home;
+mod topbar_js;
 mod updater;
 
 use adblock_engine::AdblockEngine;
@@ -23,14 +23,14 @@ use cef::rc::Rc;
 use cef::{
     browser_host_create_browser, execute_process, initialize, quit_message_loop, run_message_loop,
     shutdown, wrap_app, wrap_browser_process_handler, wrap_client, wrap_life_span_handler,
-    wrap_request_handler, wrap_resource_request_handler, App, Browser, BrowserProcessHandler,
-    BrowserSettings as CefBrowserSettings, Callback, CefString, Client, CommandLine,
-    DictionaryValue, Frame, ImplApp, ImplBrowserProcessHandler, ImplClient, ImplFrame,
-    ImplLifeSpanHandler, ImplRequest, ImplRequestHandler, ImplResourceRequestHandler,
-    LifeSpanHandler, PopupFeatures, Request, RequestHandler, ResourceRequestHandler, ReturnValue,
-    RuntimeStyle, Settings as CefSettings, WindowInfo, WindowOpenDisposition,
-    WrapApp, WrapBrowserProcessHandler, WrapClient, WrapLifeSpanHandler, WrapRequestHandler,
-    WrapResourceRequestHandler,
+    wrap_load_handler, wrap_request_handler, wrap_resource_request_handler, App, Browser,
+    BrowserProcessHandler, BrowserSettings as CefBrowserSettings, Callback, CefString, Client,
+    CommandLine, DictionaryValue, Frame, ImplApp, ImplBrowserProcessHandler, ImplClient,
+    ImplFrame, ImplLifeSpanHandler, ImplLoadHandler, ImplRequest, ImplRequestHandler,
+    ImplResourceRequestHandler, LifeSpanHandler, LoadHandler, PopupFeatures, Request,
+    RequestHandler, ResourceRequestHandler, ReturnValue, RuntimeStyle, Settings as CefSettings,
+    WindowInfo, WindowOpenDisposition, WrapApp, WrapBrowserProcessHandler, WrapClient,
+    WrapLifeSpanHandler, WrapLoadHandler, WrapRequestHandler, WrapResourceRequestHandler,
 };
 use local_api::SharedAppState;
 use settings::{data_dir, load_settings, BrowserSettings};
@@ -80,14 +80,15 @@ fn is_auth_host(url: &str) -> bool {
         || lower.contains("login.live.com")
 }
 
-// Thread-safe wrapper around AdblockEngine state for CEF IO thread network interception
+// Thread-safe wrapper around AdblockEngine + AppState for CEF handlers
 #[derive(Clone)]
 struct SharedBlocker {
     adblock: Arc<Mutex<AdblockEngine>>,
     app_state: SharedAppState,
+    home_file_url: Arc<Mutex<String>>,
 }
 
-// Safety: Both fields are guarded by Mutex locks.
+// Safety: All fields are guarded by Mutex locks.
 unsafe impl Send for SharedBlocker {}
 unsafe impl Sync for SharedBlocker {}
 
@@ -146,6 +147,65 @@ wrap_resource_request_handler! {
                 }
             }
             ReturnValue::CONTINUE
+        }
+    }
+}
+
+wrap_load_handler! {
+    struct SwarmLoadHandler {
+        blocker: SharedBlocker,
+    }
+
+    impl LoadHandler {
+        fn on_load_end(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _http_status_code: i32,
+        ) {
+            let Some(frame) = frame else { return };
+            let url = CefString::from(&frame.url()).to_string();
+            if !url.starts_with("http://") && !url.starts_with("https://") {
+                return;
+            }
+
+            let home_url = self
+                .blocker
+                .home_file_url
+                .lock()
+                .map(|s| s.clone())
+                .unwrap_or_default();
+
+            let (port, token, settings, has_update) = match self.blocker.app_state.lock() {
+                Ok(st) => (
+                    st.port,
+                    st.token.clone(),
+                    st.settings.clone(),
+                    st.update_info.is_some(),
+                ),
+                Err(_) => return,
+            };
+
+            let script_url = CefString::from("swarm://topbar.js");
+            let bar_js = topbar_js::build_topbar_script(port, &token, &home_url, &settings, has_update);
+            let bar_cs = CefString::from(bar_js.as_str());
+            frame.execute_java_script(Some(&bar_cs), Some(&script_url), 0);
+
+            if settings.enable_sponsorblock && url.contains("youtube.com") {
+                let sb_cs = CefString::from(privacy::SPONSORBLOCK_SCRIPT);
+                let sb_url = CefString::from("swarm://sponsorblock.js");
+                frame.execute_java_script(Some(&sb_cs), Some(&sb_url), 0);
+            }
+            if settings.enable_twitch_autoclaim && url.contains("twitch.tv") {
+                let tc_cs = CefString::from(privacy::TWITCH_AUTOCLAIM_SCRIPT);
+                let tc_url = CefString::from("swarm://twitch_autoclaim.js");
+                frame.execute_java_script(Some(&tc_cs), Some(&tc_url), 0);
+            }
+            if settings.enable_cookie_dismisser {
+                let cd_cs = CefString::from(privacy::COOKIE_DISMISSER_SCRIPT);
+                let cd_url = CefString::from("swarm://cookie_dismisser.js");
+                frame.execute_java_script(Some(&cd_cs), Some(&cd_url), 0);
+            }
         }
     }
 }
@@ -230,6 +290,10 @@ wrap_client! {
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
             Some(SwarmLifeSpanHandler::new(self.blocker.clone()))
         }
+
+        fn load_handler(&self) -> Option<LoadHandler> {
+            Some(SwarmLoadHandler::new(self.blocker.clone()))
+        }
     }
 }
 
@@ -241,7 +305,7 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            log_startup("CEF context initialized — creating Swarm v0.2.5 Alloy window");
+            log_startup("CEF context initialized — creating Swarm v0.2.6 Alloy window");
             let window_info = WindowInfo {
                 runtime_style: RuntimeStyle::ALLOY,
                 ..Default::default()
@@ -319,16 +383,18 @@ fn main() {
     let adblock_arc = Arc::new(Mutex::new(ab));
 
     let app_state = local_api::create_shared_state(user_settings.clone(), adblock_arc.clone());
+    let home_file_url_arc = Arc::new(Mutex::new(String::new()));
     let blocker = SharedBlocker {
         adblock: adblock_arc,
         app_state: app_state.clone(),
+        home_file_url: home_file_url_arc.clone(),
     };
 
     let start_url = Arc::new(Mutex::new(String::from("about:blank")));
     let mut app = SwarmApp::new(user_settings.clone(), start_url.clone(), blocker);
 
     if std::env::args().len() <= 1 {
-        log_startup("v0.2.5 main() entered — api_hash called, running execute_process");
+        log_startup("v0.2.6 main() entered — api_hash called, running execute_process");
     }
     // Handle Chromium helper subprocesses (renderer / GPU / utility) — all run as swarm.exe
     let ret = execute_process(Some(main_args), Some(&mut app), std::ptr::null_mut());
@@ -345,6 +411,9 @@ fn main() {
             .unwrap_or_default();
         swarm_home::write_home_page(&user_settings, api_port, &token)
     };
+    if let Ok(mut h) = home_file_url_arc.lock() {
+        *h = home_file_url.clone();
+    }
     let resolved_start = if user_settings.home_url.starts_with("http://")
         || user_settings.home_url.starts_with("https://")
     {
@@ -364,7 +433,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.2.5 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.2.6 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),
@@ -399,7 +468,7 @@ fn main() {
         std::process::exit(1);
     }
 
-    // Automatic background GitHub Releases check (populates Swarm Home update banner)
+    // Automatic background GitHub Releases check (populates Swarm Home + top bar update badge)
     if auto_check_updates && !update_repo.trim().is_empty() {
         let st_clone = app_state.clone();
         std::thread::spawn(move || match updater::check_github_release(&update_repo) {

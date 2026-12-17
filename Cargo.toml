@@ -1,6 +1,6 @@
 [package]
 name = "swarm"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2021"
 description = "Swarm — Fast, GPU-first, low-RAM Chromium (CEF) browser with true Rust network adblock"
 
