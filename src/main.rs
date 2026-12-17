@@ -430,6 +430,27 @@ wrap_task! {
                         }
                     }
                 }
+                UiCommand::FindInPage => {
+                    if let Some(b) = active_browser(&self.rt) {
+                        if let Some(frame) = b.main_frame() {
+                            let js = CefString::from(privacy::FIND_IN_PAGE_SCRIPT);
+                            let u = CefString::from("swarm://find_in_page.js");
+                            frame.execute_java_script(Some(&js), Some(&u), 0);
+                        }
+                    }
+                }
+                UiCommand::TogglePiP => {
+                    if let Some(b) = active_browser(&self.rt) {
+                        if let Some(frame) = b.main_frame() {
+                            let js = CefString::from(privacy::PIP_TOGGLE_SCRIPT);
+                            let u = CefString::from("swarm://pip_toggle.js");
+                            frame.execute_java_script(Some(&js), Some(&u), 0);
+                        }
+                    }
+                }
+                UiCommand::ToggleFullscreen => {
+                    win_host::toggle_fullscreen();
+                }
                 UiCommand::NavigateActive { url } => {
                     if let Some(b) = active_browser(&self.rt) {
                         if let Some(frame) = b.main_frame() {
@@ -774,6 +795,11 @@ wrap_load_handler! {
                 let sb_url = CefString::from("swarm://sponsorblock.js");
                 frame.execute_java_script(Some(&sb_cs), Some(&sb_url), 0);
             }
+            if settings.youtube_auto_max_quality && url.contains("youtube.com") {
+                let q_cs = CefString::from(privacy::YOUTUBE_AUTO_QUALITY_SCRIPT);
+                let q_url = CefString::from("swarm://yt_auto_quality.js");
+                frame.execute_java_script(Some(&q_cs), Some(&q_url), 0);
+            }
             if settings.enable_seventv && url.contains("twitch.tv") {
                 let sv_cs = CefString::from(SEVENTV_SCRIPT);
                 let sv_url = CefString::from("swarm://seventv.js");
@@ -1005,7 +1031,7 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            log_startup("CEF context initialized — creating Swarm v0.3.0 multi-tab host");
+            log_startup("CEF context initialized — creating Swarm v0.3.1 multi-tab host");
             let (show_bm, restore_sess, port, token) = self
                 .rt
                 .app_state
@@ -1143,7 +1169,7 @@ fn main() {
     let mut app = SwarmApp::new(user_settings.clone(), initial_url.clone(), rt.clone());
 
     if std::env::args().len() <= 1 {
-        log_startup("v0.3.0 main() entered — api_hash called, running execute_process");
+        log_startup("v0.3.1 main() entered — api_hash called, running execute_process");
     }
     let ret = execute_process(Some(main_args), Some(&mut app), std::ptr::null_mut());
     if ret >= 0 {
@@ -1190,7 +1216,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.3.0 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.3.1 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),

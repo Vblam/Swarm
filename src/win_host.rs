@@ -25,19 +25,23 @@ mod imp {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-    use windows_sys::Win32::Graphics::Gdi::CreateSolidBrush;
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateSolidBrush, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetKeyState, SetFocus, VK_CONTROL, VK_F5, VK_LEFT, VK_MENU, VK_OEM_MINUS, VK_OEM_PLUS,
-        VK_RIGHT, VK_SHIFT, VK_TAB,
+        GetKeyState, SetFocus, VK_CONTROL, VK_F11, VK_F5, VK_LEFT, VK_MENU, VK_OEM_MINUS,
+        VK_OEM_PLUS, VK_RIGHT, VK_SHIFT, VK_TAB,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, LoadCursorW,
-        LoadImageW, MoveWindow, RegisterClassW, SendMessageW, SetWindowsHookExW, ShowWindow,
-        CW_USEDEFAULT, HHOOK, ICON_BIG, ICON_SMALL, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE,
-        LR_LOADFROMFILE, SW_HIDE, SW_SHOW, WH_KEYBOARD, WM_DESTROY, WM_SETICON, WM_SIZE, WNDCLASSW,
-        WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect,
+        GetWindowLongW, GetWindowRect, LoadCursorW, LoadImageW, MoveWindow, RegisterClassW,
+        SendMessageW, SetWindowLongW, SetWindowPos, SetWindowsHookExW, ShowWindow, CW_USEDEFAULT,
+        GWL_STYLE, HHOOK, ICON_BIG, ICON_SMALL, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE,
+        LR_LOADFROMFILE, SWP_FRAMECHANGED, SWP_NOOWNERZORDER, SWP_NOZORDER, SW_HIDE, SW_SHOW,
+        WH_KEYBOARD, WM_DESTROY, WM_SETICON, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN,
+        WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
 
     static KEY_HOOK: AtomicIsize = AtomicIsize::new(0);
@@ -113,6 +117,7 @@ mod imp {
                     0x57 => Some(UiCommand::CloseActiveTab),           // Ctrl+W
                     0x4C => Some(UiCommand::FocusAddressBar),          // Ctrl+L
                     0x52 => Some(UiCommand::Reload),                   // Ctrl+R
+                    0x46 => Some(UiCommand::FindInPage),               // Ctrl+F
                     0x42 if shift => Some(UiCommand::ToggleBookmarksBar), // Ctrl+Shift+B
                     x if x == VK_TAB => Some(UiCommand::CycleTab { reverse: shift }),
                     0x31..=0x39 => Some(UiCommand::SwitchTabIndex { index: (vk - 0x31) as usize }),
@@ -126,10 +131,13 @@ mod imp {
                     x if x == VK_LEFT => Some(UiCommand::GoBack),
                     x if x == VK_RIGHT => Some(UiCommand::GoForward),
                     0x44 => Some(UiCommand::FocusAddressBar), // Alt+D
+                    0x50 => Some(UiCommand::TogglePiP),       // Alt+P
                     _ => None,
                 }
             } else if !ctrl && !alt && vk == VK_F5 {
                 Some(UiCommand::Reload)
+            } else if !ctrl && !alt && vk == VK_F11 {
+                Some(UiCommand::ToggleFullscreen)
             } else {
                 None
             };
@@ -286,6 +294,65 @@ mod imp {
         layout_children(parent);
     }
 
+    static IS_FULLSCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static PREV_RECT: std::sync::Mutex<Option<RECT>> = std::sync::Mutex::new(None);
+
+    pub fn toggle_fullscreen() {
+        let parent = PARENT_HWND.load(Ordering::SeqCst);
+        if parent == 0 {
+            return;
+        }
+        let hwnd = parent as HWND;
+        let entering = !IS_FULLSCREEN.load(Ordering::SeqCst);
+        unsafe {
+            let style = GetWindowLongW(hwnd, GWL_STYLE);
+            if entering {
+                let mut rc = RECT { left: 0, top: 0, right: 1340, bottom: 840 };
+                let _ = GetWindowRect(hwnd, &mut rc);
+                if let Ok(mut g) = PREV_RECT.lock() {
+                    *g = Some(rc);
+                }
+                let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                let mut mi: MONITORINFO = std::mem::zeroed();
+                mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                if GetMonitorInfoW(mon, &mut mi) != 0 {
+                    SetWindowLongW(hwnd, GWL_STYLE, style & !(WS_OVERLAPPEDWINDOW as i32));
+                    let mr = mi.rcMonitor;
+                    SetWindowPos(
+                        hwnd,
+                        std::ptr::null_mut(),
+                        mr.left,
+                        mr.top,
+                        mr.right - mr.left,
+                        mr.bottom - mr.top,
+                        SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOZORDER,
+                    );
+                    IS_FULLSCREEN.store(true, Ordering::SeqCst);
+                    layout_children(parent);
+                }
+            } else {
+                SetWindowLongW(hwnd, GWL_STYLE, style | (WS_OVERLAPPEDWINDOW as i32));
+                let rc = PREV_RECT.lock().ok().and_then(|g| *g).unwrap_or(RECT {
+                    left: 80,
+                    top: 60,
+                    right: 1420,
+                    bottom: 900,
+                });
+                SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    rc.left,
+                    rc.top,
+                    (rc.right - rc.left).max(400),
+                    (rc.bottom - rc.top).max(300),
+                    SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOZORDER,
+                );
+                IS_FULLSCREEN.store(false, Ordering::SeqCst);
+                layout_children(parent);
+            }
+        }
+    }
+
     pub fn focus_chrome() {
         let chrome = CHROME_HWND.load(Ordering::SeqCst);
         if chrome != 0 {
@@ -335,6 +402,7 @@ mod imp {
     pub fn client_size(_parent_hwnd: isize) -> (i32, i32) { (1340, 840) }
     pub fn set_chrome_height(_height: i32) {}
     pub fn set_chrome_hwnd(_hwnd: isize) {}
+    pub fn toggle_fullscreen() {}
     pub fn focus_chrome() {}
     pub fn destroy_child_hwnd(_hwnd: isize) {}
     pub fn hide_hwnd(_hwnd: isize) {}

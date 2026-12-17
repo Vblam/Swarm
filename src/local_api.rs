@@ -59,6 +59,9 @@ pub enum UiCommand {
     ToggleBookmarksBar,
     ZoomDelta { delta: f64 },
     ZoomReset,
+    FindInPage,
+    TogglePiP,
+    ToggleFullscreen,
     NavigateActive { url: String },
     GoBack,
     GoForward,
@@ -351,6 +354,7 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
                 "updates" => dispatch_ui(&state, UiCommand::NewTab { url: Some(format!("{home_url}#updates")), activate: true }),
                 "shields" => dispatch_ui(&state, UiCommand::NewTab { url: Some(format!("{home_url}#shields")), activate: true }),
                 "downloads" => dispatch_ui(&state, UiCommand::NewTab { url: Some(format!("{home_url}#downloads")), activate: true }),
+                "pip" => dispatch_ui(&state, UiCommand::TogglePiP),
                 _ => {}
             }
             send_response(&mut stream, "200 OK", r#"{"ok":true}"#);

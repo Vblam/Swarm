@@ -299,6 +299,7 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
         <h3>Privacy &amp; Extras</h3>
         <div class="row"><div><strong>7TV emote support (Twitch)</strong></div><input type="checkbox" id="s7tv"></div>
         <div class="row"><div><strong>SponsorBlock (YouTube)</strong></div><input type="checkbox" id="sSb"></div>
+        <div class="row"><div><strong>YouTube Auto-Max Quality (4K / 1440p / 1080p)</strong></div><input type="checkbox" id="sYtQ"></div>
         <div class="row"><div><strong>Twitch Channel Points Auto-Claim</strong></div><input type="checkbox" id="sClaim"></div>
         <div class="row"><div><strong>Cookie banner dismisser</strong></div><input type="checkbox" id="sCookie"></div>
         <div class="row"><div><strong>Strip tracking parameters</strong></div><input type="checkbox" id="sTrack"></div>
@@ -526,6 +527,7 @@ async function loadState() {{
     document.getElementById('sExt').checked = !!s.enable_unpacked_extensions;
     document.getElementById('s7tv').checked = !!s.enable_seventv;
     document.getElementById('sSb').checked = !!s.enable_sponsorblock;
+    document.getElementById('sYtQ').checked = !!s.youtube_auto_max_quality;
     document.getElementById('sClaim').checked = !!s.enable_twitch_autoclaim;
     document.getElementById('sCookie').checked = !!s.enable_cookie_dismisser;
     document.getElementById('sTrack').checked = !!s.strip_tracking_params;
@@ -591,6 +593,7 @@ document.getElementById('saveSettingsBtn').onclick = async () => {{
     enable_unpacked_extensions: document.getElementById('sExt').checked,
     enable_seventv: document.getElementById('s7tv').checked,
     enable_sponsorblock: document.getElementById('sSb').checked,
+    youtube_auto_max_quality: document.getElementById('sYtQ').checked,
     enable_twitch_autoclaim: document.getElementById('sClaim').checked,
     enable_cookie_dismisser: document.getElementById('sCookie').checked,
     strip_tracking_params: document.getElementById('sTrack').checked,

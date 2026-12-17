@@ -39,8 +39,8 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
         Some(&CefString::from("js-flags")),
         Some(&CefString::from(format!("--max-old-space-size={js_heap} --optimize-for-size").as_str())),
     );
-    cmd.append_switch_with_value(Some(&CefString::from("disk-cache-size")), Some(&CefString::from("33554432")));
-    cmd.append_switch_with_value(Some(&CefString::from("media-cache-size")), Some(&CefString::from("16777216")));
+    cmd.append_switch_with_value(Some(&CefString::from("disk-cache-size")), Some(&CefString::from("134217728")));
+    cmd.append_switch_with_value(Some(&CefString::from("media-cache-size")), Some(&CefString::from("134217728")));
     cmd.append_switch(Some(&CefString::from("aggressive-cache-discard")));
 
     // Strip unused Chromium background services

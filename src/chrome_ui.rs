@@ -146,6 +146,7 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
     <form class="addr-form" id="addrForm">
       <input class="addr-input" id="addrInput" type="text" placeholder="Search or type a URL..." autocomplete="off" spellcheck="false">
     </form>
+    <button class="btn" id="pipBtn" title="Picture-in-Picture (Alt+P)">⧉</button>
     <button class="btn" id="bmBtn" title="Bookmark current tab">★</button>
     <button class="btn" id="dlBtn" title="Downloads">↓</button>
     <button class="btn shield-on" id="shieldBtn" title="Toggle Swarm Shields">🛡 ON</button>
@@ -348,6 +349,8 @@ window.__swarmFocusAddr = () => {{
 }};
 
 document.getElementById('newTabBtn').onclick = () => api('POST', '/api/tabs/new', {{}}).then(refresh);
+document.getElementById('tabsRow').ondblclick = (e) => {{ if (e.target.id === 'tabsRow') api('POST', '/api/tabs/new', {{}}).then(refresh); }};
+document.getElementById('pipBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'pip' }});
 document.getElementById('backBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'back' }});
 document.getElementById('fwdBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'forward' }});
 document.getElementById('reloadBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'reload' }});
