@@ -784,37 +784,27 @@ pub const AUDIO_DETECT_SCRIPT: &str = r#"(() => {
 pub const VIDEO_KEYS_SCRIPT: &str = r#"(() => {
   if (window.__swarmVideoKeysHooked) return;
   window.__swarmVideoKeysHooked = true;
-  document.addEventListener('keydown', (e) => {
-    if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;
-    const t = e.target;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
-    const code = e.code;
-    if (code !== 'Space' && code !== 'KeyK' && code !== 'KeyM') return;
 
-    const host = (location.hostname || '').toLowerCase();
-    // YouTube & Twitch handle K/Space/M natively once the page/player has focus
-    if (host.includes('youtube.com')) {
-      const player = document.getElementById('movie_player');
-      const active = document.activeElement;
-      if (player && (!active || active === document.body || active === document.documentElement)) {
-        // If Space pressed on body, prevent page scroll and toggle video directly
-        if (code === 'Space') {
-          const v = player.querySelector('video');
-          if (v) {
-            e.preventDefault();
-            if (v.paused) v.play().catch(() => {}); else v.pause();
-          }
-        }
-      }
-      return;
+  const isTyping = (el) => {
+    if (!el) return false;
+    const tag = (el.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (el.isContentEditable) return true;
+    if (el.getAttribute && (el.getAttribute('role') === 'textbox' || el.getAttribute('data-a-target') === 'chat-input')) return true;
+    return !!(el.closest && el.closest('[contenteditable="true"], [role="textbox"], [data-a-target="chat-input"]'));
+  };
+
+  const findActiveVideo = () => {
+    const fs = document.fullscreenElement;
+    if (fs) {
+      const fv = fs.tagName === 'VIDEO' ? fs : fs.querySelector('video');
+      if (fv) return fv;
     }
-    if (host.includes('twitch.tv')) return;
-
     const vids = Array.from(document.querySelectorAll('video')).filter(v => {
       const r = v.getBoundingClientRect();
       return r.width > 80 && r.height > 60;
     });
-    if (!vids.length) return;
+    if (!vids.length) return null;
     vids.sort((a, b) => {
       const ap = !a.paused ? 1 : 0;
       const bp = !b.paused ? 1 : 0;
@@ -823,13 +813,76 @@ pub const VIDEO_KEYS_SCRIPT: &str = r#"(() => {
       const rb = b.getBoundingClientRect();
       return (rb.width * rb.height) - (ra.width * ra.height);
     });
-    const v = vids[0];
+    return vids[0];
+  };
+
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (isTyping(e.target) || isTyping(document.activeElement)) return;
+    const code = e.code;
+    if (code !== 'Space' && code !== 'KeyK' && code !== 'KeyM') return;
+
+    const host = (location.hostname || '').toLowerCase();
+
+    // Twitch: trigger Twitch's own player buttons in capture phase (works in fullscreen & normal without double-toggling)
+    if (host.includes('twitch.tv')) {
+      const root = document.fullscreenElement || document;
+      if (code === 'Space' || code === 'KeyK') {
+        const btn = root.querySelector('[data-a-target="player-play-pause-button"]') ||
+          document.querySelector('[data-a-target="player-play-pause-button"]');
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (btn) {
+          btn.click();
+        } else {
+          const v = findActiveVideo();
+          if (v) { if (v.paused) v.play().catch(() => {}); else v.pause(); }
+        }
+        return;
+      }
+      if (code === 'KeyM') {
+        const btn = root.querySelector('[data-a-target="player-mute-unmute-button"]') ||
+          document.querySelector('[data-a-target="player-mute-unmute-button"]');
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (btn) {
+          btn.click();
+        } else {
+          const v = findActiveVideo();
+          if (v) v.muted = !v.muted;
+        }
+        return;
+      }
+    }
+
+    // YouTube: handle natively via #movie_player, only rescue Space when focus drifted to body
+    if (host.includes('youtube.com')) {
+      if (code === 'Space') {
+        const player = document.getElementById('movie_player');
+        const active = document.activeElement;
+        if (player && (!active || active === document.body || active === document.documentElement)) {
+          const v = player.querySelector('video');
+          if (v) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (v.paused) v.play().catch(() => {}); else v.pause();
+          }
+        }
+      }
+      return;
+    }
+
+    // Kick & all other HTML5 video sites (both normal & fullscreen)
+    const v = findActiveVideo();
+    if (!v) return;
     if (code === 'Space' || code === 'KeyK') {
       e.preventDefault();
+      e.stopImmediatePropagation();
       if (v.paused) v.play().catch(() => {}); else v.pause();
     } else if (code === 'KeyM') {
       e.preventDefault();
+      e.stopImmediatePropagation();
       v.muted = !v.muted;
     }
-  }, false);
+  }, true);
 })();"#;
