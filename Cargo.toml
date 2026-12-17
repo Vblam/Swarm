@@ -29,8 +29,8 @@ windows-sys = { version = "0.59", features = [
 winresource = "0.1"
 
 [profile.release]
-opt-level = "z"
-lto = true
-codegen-units = 1
+opt-level = 2
+lto = "thin"
+codegen-units = 16
 strip = true
 panic = "abort"
