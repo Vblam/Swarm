@@ -1399,7 +1399,7 @@ fn main() {
         let p = std::path::PathBuf::from(a);
         if p.exists() {
             let abs = p.canonicalize().unwrap_or(p);
-            let s = abs.to_string_lossy().replace('\', "/");
+            let s = abs.to_string_lossy().replace('\\', "/");
             let s = s.strip_prefix("//?/").unwrap_or(&s);
             return Some(format!("file:///{s}"));
         }
