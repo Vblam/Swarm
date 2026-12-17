@@ -88,6 +88,18 @@ fn map_resource_type(rt: cef::ResourceType) -> &'static str {
     }
 }
 
+fn is_known_ad_url(url: &str) -> bool {
+    let lower = url.to_lowercase();
+    lower.contains("youtube.com/api/stats/ads")
+        || lower.contains("youtube.com/pagead/")
+        || lower.contains("youtube.com/ptracking")
+        || lower.contains("doubleclick.net")
+        || lower.contains("googlesyndication.com")
+        || lower.contains("googleadservices.com")
+        || lower.contains("adservice.google.com")
+        || lower.contains("youtube.com/get_midroll_info")
+}
+
 fn is_auth_host(url: &str) -> bool {
     let lower = url.to_lowercase();
     lower.contains("accounts.google.com")
@@ -321,7 +333,7 @@ wrap_resource_request_handler! {
             if let Ok(engine) = self.rt.adblock.lock() {
                 if engine.is_enabled()
                     && !engine.is_whitelisted(&source_url)
-                    && engine.should_block(&url, &source_url, rt_str)
+                    && (is_known_ad_url(&url) || engine.should_block(&url, &source_url, rt_str))
                 {
                     return ReturnValue::CANCEL;
                 }
@@ -417,6 +429,19 @@ wrap_load_handler! {
                 Err(_) => return,
             };
 
+            if settings.enable_adblock && url.contains("youtube.com") {
+                let is_wl = self
+                    .rt
+                    .adblock
+                    .lock()
+                    .map(|ab| ab.is_whitelisted(&url))
+                    .unwrap_or(false);
+                if !is_wl {
+                    let yt_cs = CefString::from(privacy::YOUTUBE_ADBLOCK_SCRIPT);
+                    let yt_url = CefString::from("swarm://yt_adblock.js");
+                    frame.execute_java_script(Some(&yt_cs), Some(&yt_url), 0);
+                }
+            }
             if settings.enable_sponsorblock && url.contains("youtube.com") {
                 let sb_cs = CefString::from(privacy::SPONSORBLOCK_SCRIPT);
                 let sb_url = CefString::from("swarm://sponsorblock.js");
@@ -632,7 +657,7 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            log_startup("CEF context initialized — creating Swarm v0.2.9 multi-tab Win32 host");
+            log_startup("CEF context initialized — creating Swarm v0.2.10 multi-tab Win32 host");
             let parent_hwnd = win_host::create_main_window();
             if let Ok(mut reg) = self.rt.registry.lock() {
                 reg.parent_hwnd = parent_hwnd;
@@ -746,7 +771,7 @@ fn main() {
     let mut app = SwarmApp::new(user_settings.clone(), initial_url.clone(), rt.clone());
 
     if std::env::args().len() <= 1 {
-        log_startup("v0.2.9 main() entered — api_hash called, running execute_process");
+        log_startup("v0.2.10 main() entered — api_hash called, running execute_process");
     }
     let ret = execute_process(Some(main_args), Some(&mut app), std::ptr::null_mut());
     if ret >= 0 {
@@ -791,7 +816,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.2.9 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.2.10 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),

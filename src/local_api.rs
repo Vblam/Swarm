@@ -302,9 +302,9 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
                 "forward" => dispatch_ui(&state, UiCommand::GoForward),
                 "reload" => dispatch_ui(&state, UiCommand::Reload),
                 "home" => dispatch_ui(&state, UiCommand::NavigateActive { url: format!("{home_url}#home") }),
-                "settings" => dispatch_ui(&state, UiCommand::NavigateActive { url: format!("{home_url}#settings") }),
-                "updates" => dispatch_ui(&state, UiCommand::NavigateActive { url: format!("{home_url}#updates") }),
-                "shields" => dispatch_ui(&state, UiCommand::NavigateActive { url: format!("{home_url}#shields") }),
+                "settings" => dispatch_ui(&state, UiCommand::NewTab { url: Some(format!("{home_url}#settings")), activate: true }),
+                "updates" => dispatch_ui(&state, UiCommand::NewTab { url: Some(format!("{home_url}#updates")), activate: true }),
+                "shields" => dispatch_ui(&state, UiCommand::NewTab { url: Some(format!("{home_url}#shields")), activate: true }),
                 _ => {}
             }
             send_response(&mut stream, "200 OK", r#"{"ok":true}"#);

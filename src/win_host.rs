@@ -20,6 +20,53 @@ mod imp {
         WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
 
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: HWND,
+            dw_attribute: u32,
+            pv_attribute: *const core::ffi::c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+
+    fn apply_dark_titlebar(hwnd: HWND) {
+        unsafe {
+            // DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+            let dark: i32 = 1;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                20,
+                &dark as *const i32 as *const core::ffi::c_void,
+                std::mem::size_of::<i32>() as u32,
+            );
+            // DWMWA_CAPTION_COLOR = 35 (#0b0e14 -> COLORREF 0x00140E0B)
+            let caption_color: u32 = 0x00140E0B;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                35,
+                &caption_color as *const u32 as *const core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+            // DWMWA_TEXT_COLOR = 36 (#f3f4f6 -> COLORREF 0x00F6F4F3)
+            let text_color: u32 = 0x00F6F4F3;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                36,
+                &text_color as *const u32 as *const core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+            // DWMWA_BORDER_COLOR = 34 (#0b0e14)
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                34,
+                &caption_color as *const u32 as *const core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+
     fn wide(s: &str) -> Vec<u16> {
         OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
     }
@@ -49,7 +96,7 @@ mod imp {
             let class_name = wide("SwarmBrowserMainWindow");
             let title = wide("Swarm");
             // Dark #0d1017 background brush (COLORREF = 0x00BBGGRR)
-            let bg_brush = CreateSolidBrush(0x0017100D);
+            let bg_brush = CreateSolidBrush(0x00140E0B);
 
             let wc = WNDCLASSW {
                 style: 0,
@@ -79,6 +126,7 @@ mod imp {
                 hinstance,
                 std::ptr::null(),
             );
+            apply_dark_titlebar(hwnd);
             let h = hwnd as isize;
             PARENT_HWND.store(h, Ordering::SeqCst);
             h
