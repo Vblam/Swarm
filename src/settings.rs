@@ -12,6 +12,7 @@ pub struct BrowserSettings {
     pub hardware_video_decode: bool,
     pub tab_sleep_minutes: u32,       // 0 = disabled, 5 / 15 / 30
     pub enable_adblock: bool,
+    pub adblock_whitelist: Vec<String>,
     pub enable_seventv: bool,
     pub enable_unpacked_extensions: bool,
     pub enable_sponsorblock: bool,
@@ -47,6 +48,7 @@ impl Default for BrowserSettings {
             hardware_video_decode: true,
             tab_sleep_minutes: 5,
             enable_adblock: true,
+            adblock_whitelist: Vec::new(),
             enable_seventv: true,
             enable_unpacked_extensions: true,
             enable_sponsorblock: true,

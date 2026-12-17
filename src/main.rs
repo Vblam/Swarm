@@ -107,6 +107,8 @@ enum UserEvent {
     ZoomActive(String),
     QuerySuggestions(String),
     OmniboxDropdown(bool),
+    ShieldDropdown(bool),
+    ToggleSiteShield(String),
     ClearBrowsingData { history: bool, downloads: bool, site_data: bool },
     GetTiles,
     AddTile { title: String, url: String },
@@ -186,6 +188,8 @@ enum IpcMsg {
     ZoomActive { action: String },
     QuerySuggestions { query: String },
     OmniboxDropdown { open: bool },
+    ShieldDropdown { open: bool },
+    ToggleSiteShield { host: String },
     ClearBrowsingData { history: bool, downloads: bool, site_data: bool },
     GetTiles,
     AddTile { title: String, url: String },
@@ -303,7 +307,6 @@ fn build_tab_webview(
     let proxy_nav = proxy.clone();
     let proxy_ipc = proxy.clone();
     let adblock_nav = adblock.clone();
-    let adblock_enabled = settings.enable_adblock;
     let seventv_enabled = settings.enable_seventv;
     let dl_mgr_start = downloads.clone();
     let dl_mgr_done = downloads.clone();
@@ -328,7 +331,7 @@ fn build_tab_webview(
             let _ = proxy_title.send_event(UserEvent::TitleChanged(id_title.clone(), title));
         })
         .with_navigation_handler(move |nav_url| {
-            if adblock_enabled && adblock_nav.should_block(&nav_url, &nav_url, "document") {
+            if adblock_nav.is_enabled() && !adblock_nav.is_whitelisted(&nav_url) && adblock_nav.should_block(&nav_url, &nav_url, "document") {
                 return false;
             }
             let _ = proxy_nav.send_event(UserEvent::UrlChanged(id_nav.clone(), nav_url));
@@ -336,7 +339,7 @@ fn build_tab_webview(
         })
         .with_new_window_req_handler(move |new_url, _features| {
             if !new_url.is_empty() {
-                if adblock_enabled && adblock_popup.should_block(&new_url, &new_url, "document") {
+                if adblock_popup.is_enabled() && !adblock_popup.is_whitelisted(&new_url) && adblock_popup.should_block(&new_url, &new_url, "document") {
                     let _ = proxy_popup_blk.send_event(UserEvent::AdBlocked(1));
                     return NewWindowResponse::Deny;
                 }
@@ -471,10 +474,9 @@ fn build_tab_webview(
         anti_throttle = if anti_throttle { "true" } else { "false" }
     ));
 
-    if adblock_enabled {
-        static CACHED_AB_SCRIPT: OnceLock<String> = OnceLock::new();
-        let script = CACHED_AB_SCRIPT.get_or_init(|| adblock.build_page_script());
-        builder = builder.with_initialization_script(script);
+    if adblock.is_enabled() {
+        let script = adblock.cached_page_script();
+        builder = builder.with_initialization_script(&script);
     }
     if seventv_enabled {
         builder = builder.with_initialization_script(extensions::SEVENTV_SCRIPT);
@@ -541,6 +543,8 @@ fn handle_ipc(raw: &str, proxy: &EventLoopProxy<UserEvent>) {
         IpcMsg::ZoomActive { action } => proxy.send_event(UserEvent::ZoomActive(action)),
         IpcMsg::QuerySuggestions { query } => proxy.send_event(UserEvent::QuerySuggestions(query)),
         IpcMsg::OmniboxDropdown { open } => proxy.send_event(UserEvent::OmniboxDropdown(open)),
+        IpcMsg::ShieldDropdown { open } => proxy.send_event(UserEvent::ShieldDropdown(open)),
+        IpcMsg::ToggleSiteShield { host } => proxy.send_event(UserEvent::ToggleSiteShield(host)),
         IpcMsg::ClearBrowsingData { history, downloads, site_data } => proxy.send_event(UserEvent::ClearBrowsingData { history, downloads, site_data }),
         IpcMsg::GetTiles => proxy.send_event(UserEvent::GetTiles),
         IpcMsg::AddTile { title, url } => proxy.send_event(UserEvent::AddTile { title, url }),
@@ -590,6 +594,8 @@ fn push_shell_state(
         "tabs": summaries,
         "blockedCount": adblock.blocked_total(),
         "adblockEnabled": adblock_enabled,
+        "adblockWhitelist": adblock.whitelist(),
+        "adblockRuleCount": adblock.rule_count(),
         "updateVersion": update_ver,
         "activeDownloads": active_dl,
         "downloadProgress": dl_progress,
@@ -704,6 +710,8 @@ fn main() {
 
     let mut settings = load_settings();
     let adblock = AdblockEngine::load();
+    adblock.set_enabled(settings.enable_adblock);
+    adblock.set_whitelist(settings.adblock_whitelist.clone());
     let downloads = DownloadManager::load();
     let mut history = HistoryStore::load();
     let mut bookmarks = bookmarks::load_bookmarks();
@@ -1152,6 +1160,8 @@ fn main() {
                         match save_settings(&new_settings) {
                             Ok(()) => {
                                 settings = new_settings;
+                                adblock.set_enabled(settings.enable_adblock);
+                                adblock.set_whitelist(settings.adblock_whitelist.clone());
                                 if adblock_changed {
                                     let js = format!("window.__voltSetAdblock && window.__voltSetAdblock({});", settings.enable_adblock);
                                     for tab in &tabs {
@@ -1369,6 +1379,42 @@ fn main() {
                             };
                         }
                         let _ = chrome.set_bounds(c_rect);
+                    }
+                    UserEvent::ShieldDropdown(open) => {
+                        let (mut c_rect, _) = compute_rects(&window, is_fullscreen, settings.show_bookmarks_bar, settings.compact_ui);
+                        if open {
+                            let scale = window.scale_factor();
+                            let w = (window.inner_size().width as f64 / scale).max(320.0);
+                            let ch = chrome_height(settings.show_bookmarks_bar, settings.compact_ui);
+                            c_rect = Rect {
+                                position: LogicalPosition::new(0.0, 0.0).into(),
+                                size: LogicalSize::new(w, ch + 260.0).into(),
+                            };
+                        }
+                        let _ = chrome.set_bounds(c_rect);
+                    }
+                    UserEvent::ToggleSiteShield(host) => {
+                        let _now_up = adblock.toggle_site(&host);
+                        settings.adblock_whitelist = adblock.whitelist();
+                        let _ = save_settings(&settings);
+                        let (_, b_rect) = compute_rects(&window, is_fullscreen, settings.show_bookmarks_bar, settings.compact_ui);
+                        if let Some(tab) = tabs.iter_mut().find(|t| t.id == active_id) {
+                            let cur_url = tab.url.clone();
+                            let tid = tab.id.clone();
+                            let new_wv = create_tab_webview(
+                                &window,
+                                &mut web_context,
+                                &tid,
+                                &cur_url,
+                                b_rect,
+                                &settings,
+                                &adblock,
+                                &downloads,
+                                proxy.clone(),
+                            );
+                            tab.webview = Some(new_wv);
+                        }
+                        push_shell_state(&chrome, &tabs, &active_id, &adblock, settings.enable_adblock, available_update.as_ref().map(|u| u.version.as_str()), &downloads, &bookmarks, settings.show_bookmarks_bar, settings.compact_ui, &settings.theme);
                     }
                     UserEvent::ClearBrowsingData { history: clr_h, downloads: clr_d, site_data } => {
                         if clr_h {

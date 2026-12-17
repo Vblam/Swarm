@@ -200,7 +200,45 @@
     font-weight: 600;
     flex-shrink: 0;
   }
+  .shield-pill { cursor: pointer; transition: background 120ms ease, border-color 120ms ease, color 120ms ease; }
+  .shield-pill:hover { background: rgba(99, 102, 241, 0.28); border-color: rgba(129, 140, 248, 0.55); }
+  .shield-pill.down { background: rgba(148, 163, 184, 0.12); border-color: rgba(148, 163, 184, 0.28); color: #94a3b8; }
   .shield-pill svg { width: 11px; height: 11px; }
+  .shield-panel {
+    display: none;
+    position: fixed;
+    top: 42px;
+    right: 120px;
+    width: 268px;
+    background: #131826;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-radius: 14px;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.62);
+    padding: 13px 14px 12px;
+    z-index: 1200;
+    color: #e2e8f0;
+  }
+  .shield-panel.open { display: block; }
+  .sp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .sp-brand { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 700; color: #f8fafc; }
+  .sp-brand svg { width: 16px; height: 16px; color: #818cf8; }
+  .sp-badge { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; letter-spacing: 0.04em; background: rgba(52, 211, 153, 0.16); color: #6ee7b7; border: 1px solid rgba(52, 211, 153, 0.35); }
+  .sp-badge.down { background: rgba(248, 113, 113, 0.14); color: #fca5a5; border-color: rgba(248, 113, 113, 0.32); }
+  .sp-site { font-size: 12px; color: #94a3b8; margin-bottom: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sp-site strong { color: #f1f5f9; font-weight: 600; }
+  .sp-toggle-row { display: flex; align-items: center; justify-content: space-between; padding: 9px 11px; border-radius: 10px; background: rgba(255,255,255,0.035); border: 1px solid rgba(148,163,184,0.12); margin-bottom: 10px; cursor: pointer; }
+  .sp-toggle-row:hover { border-color: rgba(129,140,248,0.45); }
+  .sp-toggle-lbl { font-size: 12px; font-weight: 600; color: #f1f5f9; }
+  .sp-switch { width: 34px; height: 19px; border-radius: 999px; background: #475569; position: relative; transition: background 140ms ease; flex-shrink: 0; }
+  .sp-switch::after { content: ''; position: absolute; top: 2.5px; left: 2.5px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform 140ms ease; }
+  .sp-switch.on { background: #6366f1; }
+  .sp-switch.on::after { transform: translateX(15px); }
+  .sp-stats { display: flex; align-items: baseline; gap: 8px; padding: 4px 2px 10px; border-bottom: 1px solid rgba(148,163,184,0.12); margin-bottom: 9px; }
+  .sp-num { font-size: 22px; font-weight: 750; color: #a5b4fc; line-height: 1; }
+  .sp-stat-lbl { font-size: 11.5px; color: #94a3b8; }
+  .sp-foot { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: #64748b; }
+  .sp-link { background: transparent; color: #818cf8; font-size: 11px; font-weight: 600; cursor: pointer; padding: 2px 4px; border-radius: 5px; }
+  .sp-link:hover { background: rgba(99,102,241,0.15); color: #a5b4fc; }
   .divider { width: 1px; height: 18px; background: rgba(148, 163, 184, 0.14); margin: 0 2px; }
   .star-btn {
     width: 22px; height: 22px;
@@ -387,10 +425,10 @@
       <button class="star-btn" id="btnBookmark" title="Bookmark this page (Ctrl+D)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
       </button>
-      <span class="shield-pill" id="shield" title="Built-in Adblock active">
+      <button type="button" class="shield-pill" id="shield" title="Swarm Shields">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z"/></svg>
         <span id="shieldCount">0</span>
-      </span>
+      </button>
       <div class="load-bar" id="loadBar"></div>
       <div class="ac-drop" id="acDrop"></div>
     </div>
@@ -418,6 +456,28 @@
   </div>
   </div>
   <div class="bookmarks-bar" id="bookmarksBar"></div>
+  <div class="shield-panel" id="shieldPanel">
+    <div class="sp-head">
+      <span class="sp-brand">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z"/></svg>
+        Swarm Shields
+      </span>
+      <span class="sp-badge" id="spBadge">UP</span>
+    </div>
+    <div class="sp-site" id="spSite">Global protection active</div>
+    <div class="sp-toggle-row" id="spToggleRow" title="Turn Shields on or off for this site">
+      <span class="sp-toggle-lbl" id="spToggleLbl">Shields UP for this site</span>
+      <div class="sp-switch on" id="spSwitch"></div>
+    </div>
+    <div class="sp-stats">
+      <span class="sp-num" id="spNum">0</span>
+      <span class="sp-stat-lbl">ads &amp; trackers blocked</span>
+    </div>
+    <div class="sp-foot">
+      <span id="spRules">Built-in filters</span>
+      <button type="button" class="sp-link" id="spSettings">Filter settings &#8594;</button>
+    </div>
+  </div>
 <script>
   const send = (obj) => window.ipc.postMessage(JSON.stringify(obj));
   const tabsEl = document.getElementById('tabs');
@@ -431,6 +491,52 @@
   let acIndex = -1;
   let acOpen = false;
   let loadTimer = null;
+  let lastAdblockEnabled = true;
+  let lastBlockedTotal = 0;
+  let lastRuleCount = 0;
+  let adblockWhitelist = [];
+  let shieldPanelOpen = false;
+  const normalizeHost = (u) => {
+    try {
+      if (!u || !u.startsWith('http')) return '';
+      return new URL(u).hostname.toLowerCase().replace(/^www\./, '');
+    } catch (_) { return ''; }
+  };
+  const closeShieldPanel = () => {
+    const p = document.getElementById('shieldPanel');
+    if (p) p.classList.remove('open');
+    if (shieldPanelOpen) {
+      shieldPanelOpen = false;
+      send({ cmd: 'shield_dropdown', open: false });
+    }
+  };
+  const renderShieldPanel = () => {
+    const host = normalizeHost(activeUrl);
+    const isDown = !lastAdblockEnabled || (host && adblockWhitelist.some(d => host === d || host.endsWith('.' + d)));
+    const badge = document.getElementById('spBadge');
+    badge.textContent = isDown ? 'DOWN' : 'UP';
+    badge.classList.toggle('down', !!isDown);
+    const siteEl = document.getElementById('spSite');
+    siteEl.innerHTML = host ? ('Site: <strong>' + host.replace(/[<>&"]/g, '') + '</strong>') : 'Global protection status';
+    const row = document.getElementById('spToggleRow');
+    const lbl = document.getElementById('spToggleLbl');
+    const sw = document.getElementById('spSwitch');
+    if (!lastAdblockEnabled) {
+      lbl.textContent = 'Global adblock is OFF';
+      sw.classList.remove('on');
+      row.style.opacity = '0.55';
+    } else if (!host) {
+      lbl.textContent = 'Open a website to toggle';
+      sw.classList.add('on');
+      row.style.opacity = '0.65';
+    } else {
+      row.style.opacity = '1';
+      lbl.textContent = isDown ? 'Shields DOWN for this site' : 'Shields UP for this site';
+      sw.classList.toggle('on', !isDown);
+    }
+    document.getElementById('spNum').textContent = String(lastBlockedTotal);
+    document.getElementById('spRules').textContent = lastRuleCount ? (lastRuleCount + ' rules') : 'Built-in filters';
+  };
 
   const getDomain = (u) => {
     try {
@@ -506,8 +612,24 @@
     if (state.theme) document.documentElement.setAttribute('data-theme', state.theme);
     document.body.classList.toggle('compact', !!state.compactUi);
     if (Array.isArray(state.bookmarks)) allBookmarks = state.bookmarks;
-    shieldCount.textContent = state.adblockEnabled === false ? 'Off' : String(state.blockedCount || 0);
-    document.getElementById('shield').style.opacity = state.adblockEnabled === false ? '0.5' : '1';
+    lastAdblockEnabled = state.adblockEnabled !== false;
+    lastBlockedTotal = state.blockedCount || 0;
+    lastRuleCount = state.adblockRuleCount || 0;
+    adblockWhitelist = Array.isArray(state.adblockWhitelist) ? state.adblockWhitelist : [];
+    const curHost = normalizeHost(activeUrl);
+    const siteDown = curHost && adblockWhitelist.some(d => curHost === d || curHost.endsWith('.' + d));
+    const pillEl = document.getElementById('shield');
+    if (!lastAdblockEnabled) {
+      shieldCount.textContent = 'Off';
+      pillEl.classList.add('down');
+    } else if (siteDown) {
+      shieldCount.textContent = 'Off';
+      pillEl.classList.add('down');
+    } else {
+      shieldCount.textContent = String(lastBlockedTotal);
+      pillEl.classList.remove('down');
+    }
+    if (shieldPanelOpen) renderShieldPanel();
     const updBtn = document.getElementById('btnUpdate');
     if (state.updateVersion) {
       updBtn.style.display = 'inline-flex';
@@ -690,6 +812,39 @@
   document.getElementById('btnHistory').onclick = () => send({ cmd: 'open_page', page: 'history' });
   document.getElementById('btnSettings').onclick = () => send({ cmd: 'open_page', page: 'settings' });
   document.getElementById('btnBookmark').onclick = () => send({ cmd: 'toggle_bookmark' });
+  document.getElementById('shield').onclick = (e) => {
+    e.stopPropagation();
+    closeAc();
+    const p = document.getElementById('shieldPanel');
+    if (shieldPanelOpen) { closeShieldPanel(); return; }
+    const rect = e.currentTarget.getBoundingClientRect();
+    p.style.top = Math.round(rect.bottom + 8) + 'px';
+    p.style.right = Math.max(8, Math.round(window.innerWidth - rect.right - 20)) + 'px';
+    renderShieldPanel();
+    shieldPanelOpen = true;
+    send({ cmd: 'shield_dropdown', open: true });
+    p.classList.add('open');
+  };
+  document.getElementById('spToggleRow').onclick = (e) => {
+    e.stopPropagation();
+    const host = normalizeHost(activeUrl);
+    if (!lastAdblockEnabled || !host) return;
+    closeShieldPanel();
+    send({ cmd: 'toggle_site_shield', host });
+  };
+  document.getElementById('spSettings').onclick = (e) => {
+    e.stopPropagation();
+    closeShieldPanel();
+    send({ cmd: 'open_page', page: 'settings' });
+  };
+  document.addEventListener('click', (e) => {
+    if (shieldPanelOpen && !e.target.closest('#shieldPanel') && !e.target.closest('#shield')) {
+      closeShieldPanel();
+    }
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && shieldPanelOpen) closeShieldPanel();
+  });
 
   omnibox.addEventListener('input', () => {
     const q = omnibox.value.trim();

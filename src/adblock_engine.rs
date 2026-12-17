@@ -16,6 +16,9 @@ pub struct AdblockEngine {
     filter_path: PathBuf,
     rule_count: Rc<Cell<usize>>,
     blocked_domains: Rc<RefCell<Vec<String>>>,
+    enabled: Rc<Cell<bool>>,
+    whitelist: Rc<RefCell<Vec<String>>>,
+    cached_script: Rc<RefCell<Option<String>>>,
 }
 
 impl AdblockEngine {
@@ -38,7 +41,74 @@ impl AdblockEngine {
             filter_path,
             rule_count: Rc::new(Cell::new(rules)),
             blocked_domains: Rc::new(RefCell::new(domains)),
+            enabled: Rc::new(Cell::new(true)),
+            whitelist: Rc::new(RefCell::new(Vec::new())),
+            cached_script: Rc::new(RefCell::new(None)),
         }
+    }
+
+    pub fn set_enabled(&self, enabled: bool) {
+        self.enabled.set(enabled);
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.get()
+    }
+
+    pub fn set_whitelist(&self, list: Vec<String>) {
+        let mut clean = Vec::new();
+        for item in list {
+            let norm = normalize_host(&item);
+            if !norm.is_empty() && !clean.contains(&norm) {
+                clean.push(norm);
+            }
+        }
+        *self.whitelist.borrow_mut() = clean;
+        *self.cached_script.borrow_mut() = None;
+    }
+
+    pub fn whitelist(&self) -> Vec<String> {
+        self.whitelist.borrow().clone()
+    }
+
+    pub fn is_whitelisted(&self, url: &str) -> bool {
+        let host = extract_host(url);
+        if host.is_empty() {
+            return false;
+        }
+        self.whitelist
+            .borrow()
+            .iter()
+            .any(|d| host == *d || host.ends_with(&format!(".{d}")))
+    }
+
+    /// Toggles Shields for a host. Returns true if Shields are now UP for this host,
+    /// or false if the host was added to the whitelist (Shields DOWN).
+    pub fn toggle_site(&self, raw_host: &str) -> bool {
+        let host = normalize_host(raw_host);
+        if host.is_empty() {
+            return true;
+        }
+        let mut wl = self.whitelist.borrow_mut();
+        let now_up = if let Some(pos) = wl.iter().position(|d| d == &host) {
+            wl.remove(pos);
+            true
+        } else {
+            wl.push(host);
+            false
+        };
+        drop(wl);
+        *self.cached_script.borrow_mut() = None;
+        now_up
+    }
+
+    pub fn cached_page_script(&self) -> String {
+        if let Some(s) = self.cached_script.borrow().as_ref() {
+            return s.clone();
+        }
+        let built = self.build_page_script();
+        *self.cached_script.borrow_mut() = Some(built.clone());
+        built
     }
 
     pub fn should_block(&self, url: &str, source_url: &str, request_type: &str) -> bool {
@@ -107,6 +177,7 @@ impl AdblockEngine {
             }
         }
         let domains_json = serde_json::to_string(&blocked_domains).unwrap_or_else(|_| "[]".into());
+        let whitelist_json = serde_json::to_string(&*self.whitelist.borrow()).unwrap_or_else(|_| "[]".into());
         format!(
             r#"(() => {{
   if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
@@ -114,6 +185,8 @@ impl AdblockEngine {
   window.__voltAdblockInit = true;
 
   const host = (location.hostname || '').toLowerCase();
+  const VOLT_WHITELIST = {whitelist_json};
+  if (VOLT_WHITELIST.some(d => d && (host === d || host.endsWith('.' + d)))) return;
   const isTwitch = host.includes('twitch.tv');
   const isKick = host.includes('kick.com');
   const isYouTube = host.includes('youtube.com');
@@ -316,6 +389,7 @@ impl AdblockEngine {
         let rules = count_rules(&combined);
         *self.engine.borrow_mut() = build_engine(&combined);
         *self.blocked_domains.borrow_mut() = extract_blocked_domains(&combined);
+        *self.cached_script.borrow_mut() = None;
         self.rule_count.set(rules);
         rules
     }
@@ -380,4 +454,22 @@ fn extract_blocked_domains(raw: &str) -> Vec<String> {
         }
     }
     out
+}
+
+pub fn normalize_host(raw: &str) -> String {
+    let trimmed = raw.trim().to_lowercase();
+    let trimmed = trimmed.strip_prefix("www.").unwrap_or(&trimmed);
+    if trimmed.contains("://") {
+        extract_host(trimmed)
+    } else {
+        trimmed.split('/').next().unwrap_or("").trim().to_string()
+    }
+}
+
+pub fn extract_host(raw_url: &str) -> String {
+    let Ok(parsed) = url::Url::parse(raw_url) else {
+        return String::new();
+    };
+    let h = parsed.host_str().unwrap_or("").to_lowercase();
+    h.strip_prefix("www.").unwrap_or(&h).to_string()
 }
