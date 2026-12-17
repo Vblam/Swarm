@@ -1,9 +1,8 @@
-; Swarm Browser — Windows Installer (Inno Setup 6)
+; Swarm Browser (CEF) — Windows Installer (Inno Setup 6)
 ; Default install location: C:\Program Files\Swarm
-; Automatically closes & cleans up previous versions (including old volt-browser.exe)
 
 #define MyAppName "Swarm"
-#define MyAppVersion "0.1.6"
+#define MyAppVersion "0.2.0"
 #define MyAppPublisher "Swarm Browser"
 #define MyAppExeName "swarm.exe"
 
@@ -39,6 +38,12 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\target\release\*.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\target\release\*.pak"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\target\release\*.bin"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\target\release\*.dat"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\target\release\*.json"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\target\release\locales\*"; DestDir: "{app}\locales"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "..\assets\swarm.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
@@ -51,21 +56,10 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: WizardSilent
 
 [Code]
-// Automatically stop any running Swarm / legacy Volt process and remove old binaries
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
-  OldExe: String;
 begin
   Result := '';
   Exec('taskkill.exe', '/F /IM swarm.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec('taskkill.exe', '/F /IM volt-browser.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-
-  OldExe := ExpandConstant('{app}\volt-browser.exe');
-  if FileExists(OldExe) then
-    DeleteFile(OldExe);
-
-  // Clean up legacy uninstall entry if installed under old name
-  if RegKeyExists(HKLM, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\VoltBrowser_is1') then
-    RegDeleteKeyIncludingSubkeys(HKLM, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\VoltBrowser_is1');
 end;
