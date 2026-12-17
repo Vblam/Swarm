@@ -1,14 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adblock_engine;
-#[allow(dead_code)]
 mod bookmarks;
 mod cef_flags;
 #[allow(dead_code)]
 mod downloads;
 mod extensions;
-#[allow(dead_code)]
 mod history;
+mod local_api;
 mod newtab_tiles;
 #[allow(dead_code)]
 mod privacy;
@@ -16,7 +15,6 @@ mod privacy;
 mod session;
 mod settings;
 mod swarm_home;
-#[allow(dead_code)]
 mod updater;
 
 use adblock_engine::AdblockEngine;
@@ -34,6 +32,7 @@ use cef::{
     WrapApp, WrapBrowserProcessHandler, WrapClient, WrapLifeSpanHandler, WrapRequestHandler,
     WrapResourceRequestHandler,
 };
+use local_api::SharedAppState;
 use settings::{data_dir, load_settings, BrowserSettings};
 use std::io::Write;
 use std::path::PathBuf;
@@ -85,9 +84,10 @@ fn is_auth_host(url: &str) -> bool {
 #[derive(Clone)]
 struct SharedBlocker {
     adblock: Arc<Mutex<AdblockEngine>>,
+    app_state: SharedAppState,
 }
 
-// Safety: AdblockEngine is only ever accessed while holding the Mutex lock.
+// Safety: Both fields are guarded by Mutex locks.
 unsafe impl Send for SharedBlocker {}
 unsafe impl Sync for SharedBlocker {}
 
@@ -115,20 +115,32 @@ wrap_resource_request_handler! {
                 || url.starts_with("file:")
                 || url.starts_with("chrome://")
                 || url.starts_with("devtools://")
+                || url.starts_with("http://127.0.0.1:")
                 || is_auth_host(&url)
             {
                 return ReturnValue::CONTINUE;
             }
+            let req_type = req.resource_type();
+
+            // Record top-level HTTP/HTTPS navigations in Swarm History
+            if matches!(req_type, cef::ResourceType::MAIN_FRAME)
+                && (url.starts_with("http://") || url.starts_with("https://"))
+            {
+                if let Ok(mut st) = self.blocker.app_state.lock() {
+                    st.history.record(&url, &url);
+                }
+            }
+
             let source_url = frame
                 .map(|f| CefString::from(&f.url()).to_string())
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| url.clone());
 
-            let req_type = map_resource_type(req.resource_type());
+            let rt_str = map_resource_type(req_type);
             if let Ok(engine) = self.blocker.adblock.lock() {
                 if engine.is_enabled()
                     && !engine.is_whitelisted(&source_url)
-                    && engine.should_block(&url, &source_url, req_type)
+                    && engine.should_block(&url, &source_url, rt_str)
                 {
                     return ReturnValue::CANCEL;
                 }
@@ -223,21 +235,27 @@ wrap_client! {
 
 wrap_browser_process_handler! {
     struct SwarmBrowserProcessHandler {
-        start_url: String,
+        start_url: Arc<Mutex<String>>,
         blocker: SharedBlocker,
     }
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            log_startup("CEF context initialized — creating custom Alloy Swarm window");
+            log_startup("CEF context initialized — creating Swarm v0.2.5 Alloy window");
             let window_info = WindowInfo {
                 runtime_style: RuntimeStyle::ALLOY,
                 ..Default::default()
             }
             .set_as_popup(Default::default(), "Swarm");
 
+            let initial_url = self
+                .start_url
+                .lock()
+                .map(|s| s.clone())
+                .unwrap_or_else(|_| "https://www.twitch.tv".to_string());
+
             let mut client = Some(SwarmClient::new(self.blocker.clone()));
-            let url = CefString::from(self.start_url.as_str());
+            let url = CefString::from(initial_url.as_str());
             let b_settings = CefBrowserSettings::default();
             browser_host_create_browser(
                 Some(&window_info),
@@ -254,7 +272,7 @@ wrap_browser_process_handler! {
 wrap_app! {
     struct SwarmApp {
         settings: BrowserSettings,
-        start_url: String,
+        start_url: Arc<Mutex<String>>,
         blocker: SharedBlocker,
     }
 
@@ -298,27 +316,44 @@ fn main() {
     let ab = AdblockEngine::load();
     ab.set_enabled(user_settings.enable_adblock);
     ab.set_whitelist(user_settings.adblock_whitelist.clone());
+    let adblock_arc = Arc::new(Mutex::new(ab));
+
+    let app_state = local_api::create_shared_state(user_settings.clone(), adblock_arc.clone());
     let blocker = SharedBlocker {
-        adblock: Arc::new(Mutex::new(ab)),
+        adblock: adblock_arc,
+        app_state: app_state.clone(),
     };
 
-    let start_url = if user_settings.home_url.starts_with("http://")
-        || user_settings.home_url.starts_with("https://")
-    {
-        user_settings.home_url.clone()
-    } else {
-        swarm_home::write_home_page(&user_settings)
-    };
-
-    let mut app = SwarmApp::new(user_settings, start_url, blocker);
+    let start_url = Arc::new(Mutex::new(String::from("about:blank")));
+    let mut app = SwarmApp::new(user_settings.clone(), start_url.clone(), blocker);
 
     if std::env::args().len() <= 1 {
-        log_startup("v0.2.4 main() entered — api_hash called, running execute_process");
+        log_startup("v0.2.5 main() entered — api_hash called, running execute_process");
     }
     // Handle Chromium helper subprocesses (renderer / GPU / utility) — all run as swarm.exe
     let ret = execute_process(Some(main_args), Some(&mut app), std::ptr::null_mut());
     if ret >= 0 {
         std::process::exit(ret);
+    }
+
+    // Main browser process only: start localhost Control Center API + generate swarm_home.html
+    let api_port = local_api::start_local_api(app_state.clone());
+    let home_file_url = {
+        let token = app_state
+            .lock()
+            .map(|s| s.token.clone())
+            .unwrap_or_default();
+        swarm_home::write_home_page(&user_settings, api_port, &token)
+    };
+    let resolved_start = if user_settings.home_url.starts_with("http://")
+        || user_settings.home_url.starts_with("https://")
+    {
+        user_settings.home_url.clone()
+    } else {
+        home_file_url
+    };
+    if let Ok(mut u) = start_url.lock() {
+        *u = resolved_start;
     }
 
     let base_dir = exe_dir();
@@ -329,7 +364,8 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.2.4 starting | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.2.5 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),
         locales_dir.exists()
@@ -363,15 +399,32 @@ fn main() {
         std::process::exit(1);
     }
 
-    // Non-blocking background update check (logs available releases to cef_startup.log)
+    // Automatic background GitHub Releases check (populates Swarm Home update banner)
     if auto_check_updates && !update_repo.trim().is_empty() {
+        let st_clone = app_state.clone();
         std::thread::spawn(move || match updater::check_github_release(&update_repo) {
-            Ok(Some(info)) => log_startup(&format!(
-                "Update available: v{} ({})",
-                info.version, info.notes_url
-            )),
-            Ok(None) => log_startup("Swarm is up to date"),
-            Err(e) => log_startup(&format!("Update check skipped: {e}")),
+            Ok(Some(info)) => {
+                log_startup(&format!(
+                    "Update available: v{} ({})",
+                    info.version, info.notes_url
+                ));
+                if let Ok(mut st) = st_clone.lock() {
+                    st.update_status = format!("Update available: v{}", info.version);
+                    st.update_info = Some(info);
+                }
+            }
+            Ok(None) => {
+                log_startup("Swarm is up to date");
+                if let Ok(mut st) = st_clone.lock() {
+                    st.update_status = format!("Up to date (v{})", updater::CURRENT_VERSION);
+                }
+            }
+            Err(e) => {
+                log_startup(&format!("Update check skipped: {e}"));
+                if let Ok(mut st) = st_clone.lock() {
+                    st.update_status = e;
+                }
+            }
         });
     }
 

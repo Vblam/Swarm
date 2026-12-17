@@ -1,4 +1,3 @@
-use crate::newtab_tiles::load_tiles;
 use crate::settings::{data_dir, BrowserSettings};
 use std::fs;
 use std::path::PathBuf;
@@ -21,14 +20,6 @@ fn bg_color(theme: &str) -> &'static str {
     }
 }
 
-fn escape_html(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-}
-
 fn search_base(engine: &str) -> &'static str {
     match engine {
         "google" => "https://www.google.com/search?q=",
@@ -38,53 +29,12 @@ fn search_base(engine: &str) -> &'static str {
     }
 }
 
-fn search_label(engine: &str) -> &'static str {
-    match engine {
-        "google" => "Google",
-        "brave" => "Brave Search",
-        "startpage" => "Startpage",
-        _ => "DuckDuckGo",
-    }
-}
-
-/// Writes Swarm's custom dark start page to `%APPDATA%\SwarmBrowser\swarm_home.html`
-/// and returns its `file://` URL.
-pub fn write_home_page(settings: &BrowserSettings) -> String {
-    let tiles = load_tiles();
+/// Writes Swarm's interactive Control Center & Start Page to
+/// `%APPDATA%\SwarmBrowser\swarm_home.html` and returns its `file://` URL.
+pub fn write_home_page(settings: &BrowserSettings, port: u16, token: &str) -> String {
     let (accent, accent_soft) = theme_accent(&settings.theme);
     let bg = bg_color(&settings.theme);
     let s_base = search_base(&settings.search_engine);
-    let s_label = search_label(&settings.search_engine);
-    let shields_text = if settings.enable_adblock {
-        "Shields ON"
-    } else {
-        "Shields OFF"
-    };
-    let shields_color = if settings.enable_adblock {
-        "#22c55e"
-    } else {
-        "#ef4444"
-    };
-
-    let mut tiles_html = String::new();
-    for tile in &tiles {
-        let initial = tile
-            .title
-            .chars()
-            .next()
-            .unwrap_or('S')
-            .to_uppercase()
-            .to_string();
-        let title = escape_html(&tile.title);
-        let url = escape_html(&tile.url);
-        tiles_html.push_str(&format!(
-            r#"<a class="tile" href="{url}">
-  <div class="tile-icon">{initial}</div>
-  <div class="tile-title">{title}</div>
-</a>
-"#
-        ));
-    }
 
     let html = format!(
         r#"<!DOCTYPE html>
@@ -103,213 +53,531 @@ pub fn write_home_page(settings: &BrowserSettings) -> String {
     --muted: #9ca3af;
     --accent: {accent};
     --accent-soft: {accent_soft};
+    --ok: #22c55e;
+    --bad: #ef4444;
   }}
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   html, body {{
-    height: 100%;
+    min-height: 100%;
     background: radial-gradient(circle at 50% 0%, rgba(99,102,241,0.16), transparent 45%), var(--bg);
     color: var(--text);
     font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-    overflow: hidden;
   }}
   .topbar {{
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 16px 28px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 14px 24px; border-bottom: 1px solid var(--border);
+    background: rgba(11,14,20,0.72); backdrop-filter: blur(12px);
+    position: sticky; top: 0; z-index: 20;
   }}
-  .brand {{
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    font-weight: 700;
-    font-size: 16px;
-    letter-spacing: 0.4px;
+  .brand {{ display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; }}
+  .brand-dot {{ width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 12px var(--accent); }}
+  .nav {{ display: flex; gap: 6px; flex-wrap: wrap; }}
+  .nav button {{
+    background: transparent; border: 1px solid transparent; color: var(--muted);
+    padding: 6px 12px; border-radius: 10px; font-size: 13px; font-weight: 600; cursor: pointer;
   }}
-  .brand-dot {{
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    background: var(--accent);
-    box-shadow: 0 0 14px var(--accent);
+  .nav button:hover {{ color: var(--text); background: var(--panel); }}
+  .nav button.active {{ color: var(--text); background: var(--panel-hover); border-color: var(--border); }}
+  .shields-pill {{
+    display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px;
+    border-radius: 999px; background: var(--panel); border: 1px solid var(--border);
+    font-size: 12px; font-weight: 600; color: var(--text); cursor: pointer;
   }}
-  .shields {{
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 12px;
-    border-radius: 999px;
-    background: var(--panel);
-    border: 1px solid var(--border);
-    font-size: 12px;
-    color: var(--text);
+  .dot {{ width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }}
+  .dot.off {{ background: var(--bad); }}
+  #updateBanner {{
+    display: none; margin: 14px auto 0; width: min(920px, 92%);
+    padding: 10px 16px; border-radius: 12px;
+    background: rgba(99,102,241,0.18); border: 1px solid var(--accent);
+    align-items: center; justify-content: space-between; gap: 12px; font-size: 13px;
   }}
-  .shields-dot {{
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: {shields_color};
-  }}
-  main {{
-    height: calc(100% - 110px);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 28px;
-    padding: 0 24px;
-  }}
-  .clock {{
-    font-size: 64px;
-    font-weight: 600;
-    letter-spacing: -1.5px;
-    line-height: 1;
-  }}
-  .subtitle {{
-    color: var(--muted);
-    font-size: 14px;
-    margin-top: -16px;
-  }}
+  .wrap {{ width: min(920px, 92%); margin: 0 auto; padding: 28px 0 40px; }}
+  .panel {{ display: none; }}
+  .panel.active {{ display: block; }}
+  .hero {{ display: flex; flex-direction: column; align-items: center; gap: 22px; padding: 36px 0 24px; }}
+  .clock {{ font-size: 62px; font-weight: 600; letter-spacing: -1.5px; line-height: 1; }}
   form.search {{
-    width: min(620px, 100%);
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    background: rgba(255,255,255,0.06);
-    border: 1px solid var(--border);
-    border-radius: 16px;
-    padding: 10px 14px;
-    transition: border-color .15s, box-shadow .15s;
+    width: min(640px, 100%); display: flex; align-items: center; gap: 10px;
+    background: rgba(255,255,255,0.06); border: 1px solid var(--border);
+    border-radius: 16px; padding: 10px 14px;
   }}
-  form.search:focus-within {{
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px rgba(99,102,241,0.18);
+  form.search:focus-within {{ border-color: var(--accent); box-shadow: 0 0 0 3px rgba(99,102,241,0.18); }}
+  form.search input {{ flex: 1; background: transparent; border: none; outline: none; color: var(--text); font-size: 15px; }}
+  .btn {{
+    background: var(--accent); color: #fff; border: none; border-radius: 10px;
+    padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
   }}
-  form.search input {{
-    flex: 1;
-    background: transparent;
-    border: none;
-    outline: none;
-    color: var(--text);
-    font-size: 15px;
-  }}
-  form.search input::placeholder {{ color: var(--muted); }}
-  form.search button {{
-    background: var(--accent);
-    color: #fff;
-    border: none;
-    border-radius: 10px;
-    padding: 8px 16px;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-  }}
-  form.search button:hover {{ background: var(--accent-soft); }}
-  .tiles {{
-    width: min(680px, 100%);
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
-    gap: 12px;
-  }}
+  .btn:hover {{ background: var(--accent-soft); }}
+  .btn.ghost {{ background: var(--panel); color: var(--text); border: 1px solid var(--border); }}
+  .btn.danger {{ background: rgba(239,68,68,0.18); color: #fca5a5; border: 1px solid rgba(239,68,68,0.4); }}
+  .tiles {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 12px; width: 100%; margin-top: 10px; }}
   .tile {{
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
-    padding: 16px 10px;
-    border-radius: 14px;
-    background: var(--panel);
-    border: 1px solid var(--border);
-    color: var(--text);
-    text-decoration: none;
-    transition: background .15s, transform .15s, border-color .15s;
+    position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px;
+    padding: 16px 10px; border-radius: 14px; background: var(--panel); border: 1px solid var(--border);
+    color: var(--text); text-decoration: none;
   }}
-  .tile:hover {{
-    background: var(--panel-hover);
-    border-color: var(--accent);
-    transform: translateY(-2px);
+  .tile:hover {{ background: var(--panel-hover); border-color: var(--accent); }}
+  .tile-del {{
+    position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; border-radius: 50%;
+    border: none; background: rgba(0,0,0,0.45); color: var(--muted); cursor: pointer; font-size: 12px; display: none;
   }}
+  .tile:hover .tile-del {{ display: flex; align-items: center; justify-content: center; }}
   .tile-icon {{
-    width: 40px;
-    height: 40px;
-    border-radius: 12px;
+    width: 40px; height: 40px; border-radius: 12px;
     background: linear-gradient(135deg, var(--accent), rgba(255,255,255,0.14));
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-weight: 700;
-    font-size: 18px;
+    display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 18px;
   }}
-  .tile-title {{
-    font-size: 12px;
-    color: var(--muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 100%;
+  .tile-title {{ font-size: 12px; color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+  .card {{
+    background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
+    padding: 18px 20px; margin-bottom: 14px;
   }}
-  footer {{
-    text-align: center;
-    color: var(--muted);
-    font-size: 12px;
-    padding: 10px 16px;
+  .card h3 {{ font-size: 15px; margin-bottom: 12px; }}
+  .row {{ display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.05); }}
+  .row:last-child {{ border-bottom: none; }}
+  .row small {{ color: var(--muted); display: block; margin-top: 2px; font-size: 12px; }}
+  .inline {{ display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }}
+  input.field, select.field {{
+    background: rgba(255,255,255,0.06); border: 1px solid var(--border); color: var(--text);
+    border-radius: 10px; padding: 8px 12px; font-size: 13px; outline: none;
   }}
-  kbd {{
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    padding: 2px 6px;
-    font-family: inherit;
-    font-size: 11px;
-    color: var(--text);
+  select.field option {{ background: #111827; color: #f3f4f6; }}
+  .list-item {{
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.05); font-size: 13px;
   }}
+  .list-item a {{ color: var(--text); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }}
+  .list-item a:hover {{ color: var(--accent-soft); }}
+  .muted {{ color: var(--muted); font-size: 12px; }}
+  .toast {{
+    position: fixed; bottom: 20px; right: 20px; padding: 10px 16px; border-radius: 10px;
+    background: #111827; border: 1px solid var(--accent); color: var(--text); font-size: 13px;
+    opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 99;
+  }}
+  .toast.show {{ opacity: 1; }}
 </style>
 </head>
 <body>
-  <div class="topbar">
-    <div class="brand"><span class="brand-dot"></span>Swarm Browser</div>
-    <div class="shields"><span class="shields-dot"></span>{shields_text} &middot; Rust Network Adblock</div>
-  </div>
-  <main>
-    <div class="clock" id="clock">--:--</div>
-    <div class="subtitle">Custom CEF Alloy Shell &middot; Search with {s_label}</div>
-    <form class="search" id="searchForm">
-      <input id="q" type="text" placeholder="Search {s_label} or enter a URL..." autofocus autocomplete="off">
-      <button type="submit">Go</button>
-    </form>
-    <div class="tiles">
-      {tiles_html}
-    </div>
-  </main>
-  <footer>
-    <kbd>Alt</kbd>+<kbd>&larr;</kbd> Back &nbsp;&middot;&nbsp;
-    <kbd>Alt</kbd>+<kbd>&rarr;</kbd> Forward &nbsp;&middot;&nbsp;
-    <kbd>Ctrl</kbd>+<kbd>R</kbd> Reload &nbsp;&middot;&nbsp;
-    <kbd>Ctrl</kbd>+<kbd>+</kbd>/<kbd>-</kbd> Zoom
-  </footer>
-<script>
-  const searchBase = "{s_base}";
-  function tick() {{
-    const now = new Date();
-    const h = String(now.getHours()).padStart(2, '0');
-    const m = String(now.getMinutes()).padStart(2, '0');
-    document.getElementById('clock').textContent = h + ':' + m;
-  }}
-  tick();
-  setInterval(tick, 15000);
+  <header class="topbar">
+    <div class="brand"><span class="brand-dot"></span>Swarm <span class="muted" id="verLabel">v0.2.5</span></div>
+    <nav class="nav" id="nav">
+      <button data-tab="home" class="active">Home</button>
+      <button data-tab="shields">Shields</button>
+      <button data-tab="bookmarks">Bookmarks</button>
+      <button data-tab="history">History</button>
+      <button data-tab="settings">Settings</button>
+      <button data-tab="updates">Updates</button>
+    </nav>
+    <button class="shields-pill" id="topShieldBtn"><span class="dot" id="topShieldDot"></span><span id="topShieldText">Shields ON</span></button>
+  </header>
 
-  document.getElementById('searchForm').addEventListener('submit', function(e) {{
-    e.preventDefault();
-    const raw = document.getElementById('q').value.trim();
-    if (!raw) return;
-    if (/^https?:\/\//i.test(raw)) {{
-      window.location.href = raw;
-    }} else if (!raw.includes(' ') && raw.includes('.')) {{
-      window.location.href = 'https://' + raw;
-    }} else {{
-      window.location.href = searchBase + encodeURIComponent(raw);
-    }}
+  <div id="updateBanner">
+    <span id="updateBannerText">Update available!</span>
+    <button class="btn" id="bannerInstallBtn">Install update</button>
+  </div>
+
+  <div class="wrap">
+    <section class="panel active" id="tab-home">
+      <div class="hero">
+        <div class="clock" id="clock">--:--</div>
+        <form class="search" id="searchForm">
+          <input id="q" type="text" placeholder="Search or enter a URL..." autofocus autocomplete="off">
+          <button class="btn" type="submit">Go</button>
+        </form>
+        <div class="tiles" id="tilesGrid"></div>
+        <div class="inline">
+          <input class="field" id="tileTitle" placeholder="Tile name">
+          <input class="field" id="tileUrl" placeholder="https://example.com">
+          <button class="btn ghost" id="addTileBtn">+ Add tile</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" id="tab-shields">
+      <div class="card">
+        <h3>Swarm Shields (Rust Network Adblock)</h3>
+        <div class="row">
+          <div><strong>Block ads, trackers &amp; popups</strong><small>Intercepts requests natively in CEF before they download</small></div>
+          <button class="btn" id="shieldToggleBtn">Enabled</button>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Whitelisted sites</h3>
+        <div class="inline">
+          <input class="field" id="wlInput" placeholder="example.com" style="flex:1">
+          <button class="btn" id="wlAddBtn">Add site</button>
+        </div>
+        <div id="wlList" style="margin-top:12px"></div>
+      </div>
+    </section>
+
+    <section class="panel" id="tab-bookmarks">
+      <div class="card">
+        <h3>Bookmarks</h3>
+        <div class="inline">
+          <input class="field" id="bmTitle" placeholder="Title">
+          <input class="field" id="bmUrl" placeholder="https://..." style="flex:1">
+          <button class="btn" id="bmAddBtn">Save</button>
+        </div>
+        <div id="bmList" style="margin-top:12px"></div>
+      </div>
+    </section>
+
+    <section class="panel" id="tab-history">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <h3 style="margin:0">Browsing History</h3>
+          <button class="btn danger" id="clearHistBtn">Clear history</button>
+        </div>
+        <div id="histList"></div>
+      </div>
+    </section>
+
+    <section class="panel" id="tab-settings">
+      <div class="card">
+        <h3>Appearance &amp; Search</h3>
+        <div class="row">
+          <div><strong>Theme</strong><small>Applies to Swarm Control Center</small></div>
+          <select class="field" id="sTheme">
+            <option value="indigo">Indigo</option>
+            <option value="crimson">Crimson</option>
+            <option value="emerald">Emerald</option>
+            <option value="amber">Amber</option>
+            <option value="oled">OLED Black</option>
+          </select>
+        </div>
+        <div class="row">
+          <div><strong>Search engine</strong></div>
+          <select class="field" id="sSearch">
+            <option value="duckduckgo">DuckDuckGo</option>
+            <option value="google">Google</option>
+            <option value="brave">Brave Search</option>
+            <option value="startpage">Startpage</option>
+          </select>
+        </div>
+        <div class="row">
+          <div><strong>Home URL</strong><small>Use swarm://newtab for this dashboard</small></div>
+          <input class="field" id="sHome" style="width:260px">
+        </div>
+      </div>
+      <div class="card">
+        <h3>GPU &amp; Memory Optimization (applies on restart)</h3>
+        <div class="row">
+          <div><strong>GPU Backend</strong></div>
+          <select class="field" id="sGpu">
+            <option value="d3d11">Direct3D 11</option>
+            <option value="d3d11on12">D3D11 on D3D12</option>
+            <option value="vulkan">Vulkan</option>
+          </select>
+        </div>
+        <div class="row">
+          <div><strong>Renderer process limit</strong><small>2 = lowest RAM, 8 = max isolation</small></div>
+          <input class="field" id="sProc" type="number" min="2" max="8" style="width:90px">
+        </div>
+        <div class="row">
+          <div><strong>JS Heap limit (MB)</strong></div>
+          <input class="field" id="sHeap" type="number" min="256" max="2048" step="128" style="width:110px">
+        </div>
+        <div class="row"><div><strong>Hardware video decode</strong></div><input type="checkbox" id="sHwVid"></div>
+        <div class="row"><div><strong>Unpacked extensions</strong></div><input type="checkbox" id="sExt"></div>
+      </div>
+      <div class="card">
+        <h3>Privacy &amp; Extras</h3>
+        <div class="row"><div><strong>7TV emote support (Twitch)</strong></div><input type="checkbox" id="s7tv"></div>
+        <div class="row"><div><strong>SponsorBlock (YouTube)</strong></div><input type="checkbox" id="sSb"></div>
+        <div class="row"><div><strong>Twitch Channel Points Auto-Claim</strong></div><input type="checkbox" id="sClaim"></div>
+        <div class="row"><div><strong>Cookie banner dismisser</strong></div><input type="checkbox" id="sCookie"></div>
+        <div class="row"><div><strong>Strip tracking parameters</strong></div><input type="checkbox" id="sTrack"></div>
+        <div style="margin-top:14px"><button class="btn" id="saveSettingsBtn">Save settings</button></div>
+      </div>
+    </section>
+
+    <section class="panel" id="tab-updates">
+      <div class="card">
+        <h3>Swarm Auto-Updater</h3>
+        <div class="row">
+          <div><strong>Auto-check for updates</strong><small id="updStatusText">Checking...</small></div>
+          <input type="checkbox" id="sAutoUpd">
+        </div>
+        <div class="row">
+          <div><strong>GitHub Releases repo</strong><small>owner/repo hosting Swarm-Setup-*.exe</small></div>
+          <input class="field" id="sRepo" style="width:220px">
+        </div>
+        <div class="inline">
+          <button class="btn ghost" id="checkUpdBtn">Check now</button>
+          <button class="btn" id="installUpdBtn" style="display:none">Install update</button>
+          <button class="btn ghost" id="saveUpdRepoBtn">Save repo</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+const API = "http://127.0.0.1:{port}";
+const TOKEN = "{token}";
+let state = null;
+let searchBase = "{s_base}";
+
+function toast(msg) {{
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  setTimeout(() => el.classList.remove('show'), 2600);
+}}
+
+async function api(method, path, body) {{
+  const opts = {{ method, headers: {{ 'Content-Type': 'application/json' }} }};
+  if (body) opts.body = JSON.stringify(body);
+  const res = await fetch(`${{API}}${{path}}?token=${{encodeURIComponent(TOKEN)}}`, opts);
+  return res.json();
+}}
+
+function tick() {{
+  const now = new Date();
+  document.getElementById('clock').textContent =
+    String(now.getHours()).padStart(2,'0') + ':' + String(now.getMinutes()).padStart(2,'0');
+}}
+tick(); setInterval(tick, 15000);
+
+document.querySelectorAll('#nav button').forEach(btn => {{
+  btn.addEventListener('click', () => {{
+    document.querySelectorAll('#nav button').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
   }});
+}});
+
+document.getElementById('searchForm').addEventListener('submit', e => {{
+  e.preventDefault();
+  const raw = document.getElementById('q').value.trim();
+  if (!raw) return;
+  if (/^https?:\/\//i.test(raw)) location.href = raw;
+  else if (!raw.includes(' ') && raw.includes('.')) location.href = 'https://' + raw;
+  else location.href = searchBase + encodeURIComponent(raw);
+}});
+
+function renderTiles(tiles) {{
+  const grid = document.getElementById('tilesGrid');
+  grid.innerHTML = '';
+  (tiles || []).forEach(t => {{
+    const a = document.createElement('a');
+    a.className = 'tile';
+    a.href = t.url;
+    const ch = (t.title || 'S').charAt(0).toUpperCase();
+    a.innerHTML = `<div class="tile-icon">${{ch}}</div><div class="tile-title"></div>`;
+    a.querySelector('.tile-title').textContent = t.title;
+    const del = document.createElement('button');
+    del.className = 'tile-del'; del.textContent = '×';
+    del.onclick = async (ev) => {{
+      ev.preventDefault(); ev.stopPropagation();
+      const next = await api('POST', '/api/tiles/remove', {{ id: t.id }});
+      renderTiles(next);
+    }};
+    a.appendChild(del);
+    grid.appendChild(a);
+  }});
+}}
+
+function renderBookmarks(items) {{
+  const el = document.getElementById('bmList');
+  el.innerHTML = '';
+  (items || []).forEach(b => {{
+    const row = document.createElement('div'); row.className = 'list-item';
+    const a = document.createElement('a'); a.href = b.url; a.textContent = `${{b.title}} — ${{b.url}}`;
+    const del = document.createElement('button'); del.className = 'btn danger'; del.textContent = 'Remove';
+    del.onclick = async () => {{
+      const next = await api('POST', '/api/bookmarks/remove', {{ id: b.id }});
+      renderBookmarks(next);
+    }};
+    row.append(a, del); el.appendChild(row);
+  }});
+}}
+
+function renderHistory(items) {{
+  const el = document.getElementById('histList');
+  el.innerHTML = '';
+  if (!items || !items.length) {{
+    el.innerHTML = '<div class="muted">No history recorded yet.</div>'; return;
+  }}
+  items.forEach(h => {{
+    const row = document.createElement('div'); row.className = 'list-item';
+    const a = document.createElement('a'); a.href = h.url; a.textContent = h.title || h.url;
+    const del = document.createElement('button'); del.className = 'btn ghost'; del.textContent = '×';
+    del.onclick = async () => {{
+      await api('POST', '/api/history/delete', {{ id: h.id }});
+      loadState();
+    }};
+    row.append(a, del); el.appendChild(row);
+  }});
+}}
+
+function renderWhitelist(list) {{
+  const el = document.getElementById('wlList');
+  el.innerHTML = '';
+  if (!list || !list.length) {{
+    el.innerHTML = '<div class="muted">No whitelisted sites.</div>'; return;
+  }}
+  list.forEach(d => {{
+    const row = document.createElement('div'); row.className = 'list-item';
+    const span = document.createElement('span'); span.textContent = d;
+    const del = document.createElement('button'); del.className = 'btn danger'; del.textContent = 'Remove';
+    del.onclick = async () => {{
+      const next = await api('POST', '/api/adblock/whitelist', {{ domain: d, action: 'remove' }});
+      renderWhitelist(next);
+    }};
+    row.append(span, del); el.appendChild(row);
+  }});
+}}
+
+function renderShields(enabled) {{
+  document.getElementById('topShieldDot').classList.toggle('off', !enabled);
+  document.getElementById('topShieldText').textContent = enabled ? 'Shields ON' : 'Shields OFF';
+  document.getElementById('shieldToggleBtn').textContent = enabled ? 'Enabled' : 'Disabled';
+}}
+
+function renderUpdate(info, status) {{
+  document.getElementById('updStatusText').textContent = status || '';
+  const has = !!(info && info.version);
+  document.getElementById('installUpdBtn').style.display = has ? 'inline-block' : 'none';
+  document.getElementById('updateBanner').style.display = has ? 'flex' : 'none';
+  if (has) {{
+    document.getElementById('updateBannerText').textContent = `Swarm v${{info.version}} is available!`;
+  }}
+}}
+
+async function loadState() {{
+  try {{
+    state = await api('GET', '/api/state');
+    document.getElementById('verLabel').textContent = 'v' + state.version;
+    const s = state.settings;
+    searchBase = s.search_engine === 'google' ? 'https://www.google.com/search?q='
+      : s.search_engine === 'brave' ? 'https://search.brave.com/search?q='
+      : s.search_engine === 'startpage' ? 'https://www.startpage.com/do/search?q='
+      : 'https://duckduckgo.com/?q=';
+    renderShields(s.enable_adblock);
+    renderTiles(state.tiles);
+    renderBookmarks(state.bookmarks);
+    renderHistory(state.history);
+    renderWhitelist(s.adblock_whitelist);
+    renderUpdate(state.update_info, state.update_status);
+
+    document.getElementById('sTheme').value = s.theme;
+    document.getElementById('sSearch').value = s.search_engine;
+    document.getElementById('sHome').value = s.home_url;
+    document.getElementById('sGpu').value = s.gpu_backend;
+    document.getElementById('sProc').value = s.renderer_process_limit;
+    document.getElementById('sHeap').value = s.js_heap_limit_mb;
+    document.getElementById('sHwVid').checked = !!s.hardware_video_decode;
+    document.getElementById('sExt').checked = !!s.enable_unpacked_extensions;
+    document.getElementById('s7tv').checked = !!s.enable_seventv;
+    document.getElementById('sSb').checked = !!s.enable_sponsorblock;
+    document.getElementById('sClaim').checked = !!s.enable_twitch_autoclaim;
+    document.getElementById('sCookie').checked = !!s.enable_cookie_dismisser;
+    document.getElementById('sTrack').checked = !!s.strip_tracking_params;
+    document.getElementById('sAutoUpd').checked = !!s.auto_check_updates;
+    document.getElementById('sRepo').value = s.update_repo;
+  }} catch (err) {{
+    console.error(err);
+  }}
+}}
+
+async function toggleShields() {{
+  const next = await api('POST', '/api/adblock/toggle', {{}});
+  renderShields(next.enabled);
+  toast(next.enabled ? 'Shields ON' : 'Shields OFF');
+}}
+document.getElementById('topShieldBtn').onclick = toggleShields;
+document.getElementById('shieldToggleBtn').onclick = toggleShields;
+
+document.getElementById('wlAddBtn').onclick = async () => {{
+  const v = document.getElementById('wlInput').value.trim();
+  if (!v) return;
+  const next = await api('POST', '/api/adblock/whitelist', {{ domain: v, action: 'add' }});
+  document.getElementById('wlInput').value = '';
+  renderWhitelist(next); toast('Whitelisted ' + v);
+}};
+
+document.getElementById('addTileBtn').onclick = async () => {{
+  const title = document.getElementById('tileTitle').value.trim();
+  const url = document.getElementById('tileUrl').value.trim();
+  if (!title || !url) return;
+  const next = await api('POST', '/api/tiles/add', {{ title, url }});
+  document.getElementById('tileTitle').value = '';
+  document.getElementById('tileUrl').value = '';
+  renderTiles(next); toast('Tile added');
+}};
+
+document.getElementById('bmAddBtn').onclick = async () => {{
+  const title = document.getElementById('bmTitle').value.trim();
+  const url = document.getElementById('bmUrl').value.trim();
+  if (!url) return;
+  const next = await api('POST', '/api/bookmarks/add', {{ title, url }});
+  document.getElementById('bmTitle').value = '';
+  document.getElementById('bmUrl').value = '';
+  renderBookmarks(next); toast('Bookmark saved');
+}};
+
+document.getElementById('clearHistBtn').onclick = async () => {{
+  await api('POST', '/api/history/clear', {{}});
+  renderHistory([]); toast('History cleared');
+}};
+
+document.getElementById('saveSettingsBtn').onclick = async () => {{
+  await api('POST', '/api/settings', {{
+    theme: document.getElementById('sTheme').value,
+    search_engine: document.getElementById('sSearch').value,
+    home_url: document.getElementById('sHome').value.trim(),
+    gpu_backend: document.getElementById('sGpu').value,
+    renderer_process_limit: Number(document.getElementById('sProc').value),
+    js_heap_limit_mb: Number(document.getElementById('sHeap').value),
+    hardware_video_decode: document.getElementById('sHwVid').checked,
+    enable_unpacked_extensions: document.getElementById('sExt').checked,
+    enable_seventv: document.getElementById('s7tv').checked,
+    enable_sponsorblock: document.getElementById('sSb').checked,
+    enable_twitch_autoclaim: document.getElementById('sClaim').checked,
+    enable_cookie_dismisser: document.getElementById('sCookie').checked,
+    strip_tracking_params: document.getElementById('sTrack').checked,
+    auto_check_updates: document.getElementById('sAutoUpd').checked,
+    update_repo: document.getElementById('sRepo').value.trim(),
+  }});
+  toast('Settings saved');
+  setTimeout(() => location.reload(), 300);
+}};
+
+document.getElementById('saveUpdRepoBtn').onclick = async () => {{
+  await api('POST', '/api/settings', {{
+    auto_check_updates: document.getElementById('sAutoUpd').checked,
+    update_repo: document.getElementById('sRepo').value.trim(),
+  }});
+  toast('Updater settings saved');
+}};
+
+document.getElementById('checkUpdBtn').onclick = async () => {{
+  document.getElementById('updStatusText').textContent = 'Checking GitHub Releases...';
+  const r = await api('POST', '/api/update/check', {{}});
+  renderUpdate(r.update_info, r.status);
+  toast(r.status || 'Checked');
+}};
+
+async function runInstall() {{
+  toast('Downloading update...');
+  document.getElementById('updStatusText').textContent = 'Downloading installer...';
+  const r = await api('POST', '/api/update/install', {{}});
+  if (r.ok) {{
+    toast(r.status || 'Installing update...');
+    document.getElementById('updStatusText').textContent = r.status || 'Installing...';
+  }} else {{
+    toast(r.error || 'Update failed');
+    document.getElementById('updStatusText').textContent = r.error || 'Update failed';
+  }}
+}}
+document.getElementById('installUpdBtn').onclick = runInstall;
+document.getElementById('bannerInstallBtn').onclick = runInstall;
+
+loadState();
 </script>
 </body>
 </html>
