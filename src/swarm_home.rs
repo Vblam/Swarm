@@ -58,6 +58,18 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
     --bad: #ef4444;
   }}
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  .ct-bg-layer {{
+    position: fixed; inset: 0; z-index: -2; pointer-events: none;
+    background-size: cover; background-position: center; background-repeat: no-repeat;
+    display: none;
+  }}
+  .ct-bg-scrim {{
+    position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    display: none;
+  }}
+  .ct-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 10px 0 12px; }}
+  .ct-swatch {{ display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); font-size: 12px; }}
+  .ct-swatch input[type="color"] {{ width: 32px; height: 24px; border: none; background: transparent; cursor: pointer; padding: 0; }}
   html, body {{
     min-height: 100%;
     background:
@@ -215,6 +227,8 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
 </style>
 </head>
 <body>
+<div class="ct-bg-layer" id="ctBgLayer"></div>
+<div class="ct-bg-scrim" id="ctBgScrim"></div>
   <header class="topbar">
     <div class="brand"><img class="brand-avatar" src="http://127.0.0.1:{port}/assets/logo.png?token={token}" alt="xQc">Swarm <span class="juicer-tag">JUICER</span> <span class="muted" id="verLabel">v0.5.1</span></div>
     <nav class="nav" id="nav">
@@ -330,6 +344,7 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
             <option value="emerald">Emerald</option>
             <option value="amber">Amber</option>
             <option value="oled">OLED Black</option>
+            <option value="custom">Custom Theme Studio</option>
           </select>
         </div>
         <div class="row">
@@ -369,6 +384,41 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
         </div>
         <div class="row"><div><strong>Hardware video decode</strong></div><input type="checkbox" id="sHwVid"></div>
         <div class="row"><div><strong>Unpacked extensions</strong></div><input type="checkbox" id="sExt"></div>
+      </div>
+      <div class="card" id="themeStudioCard">
+        <h3>Custom Theme Studio</h3>
+        <small style="display:block;color:var(--muted);margin-bottom:8px;">Pick colors for every part of Swarm and use any image or animated GIF as your browser &amp; New Tab theme.</small>
+        <div class="ct-grid">
+          <label class="ct-swatch"><span>Accent</span><input type="color" id="ctAccent" value="#9146ff"></label>
+          <label class="ct-swatch"><span>Highlight</span><input type="color" id="ctAccent2" value="#53fc18"></label>
+          <label class="ct-swatch"><span>Top Bar</span><input type="color" id="ctBar" value="#100d1d"></label>
+          <label class="ct-swatch"><span>Background</span><input type="color" id="ctBg" value="#07060d"></label>
+          <label class="ct-swatch"><span>Text Color</span><input type="color" id="ctText" value="#f3f4f6"></label>
+        </div>
+        <div class="row">
+          <div><strong>Wallpaper / GIF URL</strong><small>Paste a direct .gif, .png, .jpg, or .webp URL</small></div>
+          <input class="field" id="ctBgUrl" type="text" placeholder="https://example.com/theme.gif" style="width:260px;">
+        </div>
+        <div class="row">
+          <div><strong>Upload local image or GIF</strong><small>Max 12 MB · stored locally on your PC</small></div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input type="file" id="ctFileInput" accept="image/*" style="display:none;">
+            <button class="btn ghost" type="button" id="ctUploadBtn">Choose File</button>
+            <button class="btn ghost" type="button" id="ctClearBgBtn">Clear BG</button>
+          </div>
+        </div>
+        <div class="row">
+          <div><strong>Background dim overlay</strong><small id="ctOpacityVal">40%</small></div>
+          <input type="range" id="ctOpacity" min="0" max="95" value="40" style="width:180px;">
+        </div>
+        <div class="row">
+          <div><strong>Background blur</strong><small id="ctBlurVal">0px</small></div>
+          <input type="range" id="ctBlur" min="0" max="20" value="0" style="width:180px;">
+        </div>
+        <div style="display:flex;gap:8px;margin-top:12px;">
+          <button class="btn" type="button" id="ctSaveBtn">Apply &amp; Save Custom Theme</button>
+          <button class="btn ghost" type="button" id="ctResetBtn">Reset to Juicer</button>
+        </div>
       </div>
       <div class="card">
         <h3>Privacy &amp; Extras</h3>
@@ -619,6 +669,22 @@ async function loadState() {{
     document.getElementById('sTrack').checked = !!s.strip_tracking_params;
     document.getElementById('sAutoUpd').checked = !!s.auto_check_updates;
     document.getElementById('sRepo').value = s.update_repo;
+    const ct = s.custom_theme || {{}};
+    window.__swarmCt = Object.assign({{
+      accent: '#9146ff', accent2: '#53fc18', bar: '#100d1d', bg: '#07060d', text: '#f3f4f6',
+      bg_url: '', bg_opacity: 40, bg_blur: 0, bg_version: 0
+    }}, ct);
+    document.getElementById('ctAccent').value = window.__swarmCt.accent;
+    document.getElementById('ctAccent2').value = window.__swarmCt.accent2;
+    document.getElementById('ctBar').value = window.__swarmCt.bar;
+    document.getElementById('ctBg').value = window.__swarmCt.bg;
+    document.getElementById('ctText').value = window.__swarmCt.text;
+    document.getElementById('ctBgUrl').value = window.__swarmCt.bg_url === 'local' ? '' : (window.__swarmCt.bg_url || '');
+    document.getElementById('ctOpacity').value = window.__swarmCt.bg_opacity ?? 40;
+    document.getElementById('ctOpacityVal').textContent = (window.__swarmCt.bg_opacity ?? 40) + '%';
+    document.getElementById('ctBlur').value = window.__swarmCt.bg_blur ?? 0;
+    document.getElementById('ctBlurVal').textContent = (window.__swarmCt.bg_blur ?? 0) + 'px';
+    applyHomeCustomTheme(s.theme, window.__swarmCt);
   }} catch (err) {{
     console.error(err);
   }}
@@ -666,6 +732,111 @@ document.getElementById('clearHistBtn').onclick = async () => {{
 }};
 
 document.getElementById('setDefBtn').onclick = () => api('POST', '/api/system/default_browser', {{}});
+function applyHomeCustomTheme(themeName, ct) {{
+  const layer = document.getElementById('ctBgLayer');
+  const scrim = document.getElementById('ctBgScrim');
+  if (themeName !== 'custom' || !ct) {{
+    if (layer) layer.style.display = 'none';
+    if (scrim) scrim.style.display = 'none';
+    return;
+  }}
+  document.documentElement.style.setProperty('--accent', ct.accent || '#9146ff');
+  document.documentElement.style.setProperty('--bg', ct.bg || '#07060d');
+  document.documentElement.style.setProperty('--text', ct.text || '#f3f4f6');
+  const src = ct.bg_url === 'local'
+    ? `${{API}}/assets/theme_bg?token=${{encodeURIComponent(TOKEN)}}&v=${{ct.bg_version || 0}}`
+    : (ct.bg_url || '');
+  if (layer && scrim && src) {{
+    layer.style.backgroundImage = `url("${{src}}")`;
+    layer.style.filter = (ct.bg_blur || 0) > 0 ? `blur(${{ct.bg_blur}}px)` : 'none';
+    layer.style.display = 'block';
+    const op = Math.min(95, Math.max(0, ct.bg_opacity ?? 40)) / 100;
+    scrim.style.background = `rgba(7,6,13,${{op.toFixed(2)}})`;
+    scrim.style.display = 'block';
+  }} else if (layer && scrim) {{
+    layer.style.display = 'none';
+    scrim.style.display = 'none';
+  }}
+}}
+
+function readThemeStudio() {{
+  const typedUrl = document.getElementById('ctBgUrl').value.trim();
+  const prevUrl = (window.__swarmCt && window.__swarmCt.bg_url) || '';
+  return {{
+    accent: document.getElementById('ctAccent').value,
+    accent2: document.getElementById('ctAccent2').value,
+    bar: document.getElementById('ctBar').value,
+    bg: document.getElementById('ctBg').value,
+    text: document.getElementById('ctText').value,
+    bg_url: typedUrl ? typedUrl : (prevUrl === 'local' ? 'local' : ''),
+    bg_opacity: Number(document.getElementById('ctOpacity').value),
+    bg_blur: Number(document.getElementById('ctBlur').value),
+    bg_version: (window.__swarmCt && window.__swarmCt.bg_version) || 0,
+  }};
+}}
+
+['ctAccent','ctAccent2','ctBar','ctBg','ctText','ctOpacity','ctBlur','ctBgUrl'].forEach(id => {{
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('input', () => {{
+    document.getElementById('ctOpacityVal').textContent = document.getElementById('ctOpacity').value + '%';
+    document.getElementById('ctBlurVal').textContent = document.getElementById('ctBlur').value + 'px';
+    document.getElementById('sTheme').value = 'custom';
+    applyHomeCustomTheme('custom', readThemeStudio());
+  }});
+}});
+
+document.getElementById('ctUploadBtn').onclick = () => document.getElementById('ctFileInput').click();
+document.getElementById('ctFileInput').onchange = async (e) => {{
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  if (file.size > 12 * 1024 * 1024) {{
+    toast('File must be 12 MB or smaller');
+    return;
+  }}
+  const reader = new FileReader();
+  reader.onload = async () => {{
+    toast('Uploading theme background...');
+    const res = await api('POST', '/api/theme/upload', {{ filename: file.name, data_url: String(reader.result || '') }});
+    if (res && res.ok) {{
+      window.__swarmCt = readThemeStudio();
+      window.__swarmCt.bg_url = 'local';
+      window.__swarmCt.bg_version = res.bg_version || 1;
+      document.getElementById('ctBgUrl').value = '';
+      document.getElementById('sTheme').value = 'custom';
+      applyHomeCustomTheme('custom', window.__swarmCt);
+      toast('Custom background applied!');
+    }} else {{
+      toast('Upload failed');
+    }}
+  }};
+  reader.readAsDataURL(file);
+}};
+
+document.getElementById('ctClearBgBtn').onclick = async () => {{
+  await api('POST', '/api/theme/clear_bg', {{}});
+  document.getElementById('ctBgUrl').value = '';
+  if (window.__swarmCt) window.__swarmCt.bg_url = '';
+  applyHomeCustomTheme(document.getElementById('sTheme').value, readThemeStudio());
+  toast('Background cleared');
+}};
+
+document.getElementById('ctSaveBtn').onclick = async () => {{
+  const ct = readThemeStudio();
+  window.__swarmCt = ct;
+  document.getElementById('sTheme').value = 'custom';
+  await api('POST', '/api/settings', {{ theme: 'custom', custom_theme: ct }});
+  applyHomeCustomTheme('custom', ct);
+  toast('Custom Theme saved across Swarm!');
+}};
+
+document.getElementById('ctResetBtn').onclick = async () => {{
+  await api('POST', '/api/theme/clear_bg', {{}});
+  const defCt = {{ accent: '#9146ff', accent2: '#53fc18', bar: '#100d1d', bg: '#07060d', text: '#f3f4f6', bg_url: '', bg_opacity: 40, bg_blur: 0, bg_version: 0 }};
+  await api('POST', '/api/settings', {{ theme: 'juicer', custom_theme: defCt }});
+  toast('Reset to Juicer theme');
+  setTimeout(() => location.reload(), 250);
+}};
+
 document.getElementById('saveSettingsBtn').onclick = async () => {{
   await api('POST', '/api/settings', {{
     theme: document.getElementById('sTheme').value,

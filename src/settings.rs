@@ -5,6 +5,36 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+pub struct CustomTheme {
+    pub accent: String,
+    pub accent2: String,
+    pub bar: String,
+    pub bg: String,
+    pub text: String,
+    pub bg_url: String,
+    pub bg_opacity: u8,
+    pub bg_blur: u8,
+    pub bg_version: u64,
+}
+
+impl Default for CustomTheme {
+    fn default() -> Self {
+        Self {
+            accent: "#9146ff".to_string(),
+            accent2: "#53fc18".to_string(),
+            bar: "#100d1d".to_string(),
+            bg: "#07060d".to_string(),
+            text: "#f3f4f6".to_string(),
+            bg_url: String::new(),
+            bg_opacity: 40,
+            bg_blur: 0,
+            bg_version: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BrowserSettings {
     pub gpu_backend: String,          // "d3d11", "d3d11on12", "vulkan"
     pub renderer_process_limit: u8,   // 2..=8 (lower = less RAM)
@@ -23,7 +53,8 @@ pub struct BrowserSettings {
     pub enable_cookie_dismisser: bool,
     pub strip_tracking_params: bool,
     pub compact_ui: bool,
-    pub theme: String,                // "juicer", "indigo", "crimson", "emerald", "amber", "oled"
+    pub theme: String,                // "juicer", "indigo", "crimson", "emerald", "amber", "oled", "custom"
+    pub custom_theme: CustomTheme,
     pub theme_migrated_juicer: bool,
     pub perf_v7_migrated: bool,
     pub yt_auto_q_migrated_off: bool,
@@ -66,6 +97,7 @@ impl Default for BrowserSettings {
             strip_tracking_params: true,
             compact_ui: false,
             theme: "juicer".to_string(),
+            custom_theme: CustomTheme::default(),
             theme_migrated_juicer: true,
             perf_v7_migrated: true,
             yt_auto_q_migrated_off: true,

@@ -878,6 +878,26 @@ wrap_task! {
                 UiCommand::SweepIdleTabs => {
                     sweep_idle_tabs_on_ui(&self.rt, false);
                 }
+                UiCommand::SyncActiveZoom => {
+                    if let Some(b) = active_browser(&self.rt) {
+                        if let Some(host) = b.host() {
+                            let z = host.zoom_level();
+                            let pct = if z.abs() < 0.01 {
+                                100u32
+                            } else {
+                                (1.2_f64.powf(z) * 100.0).round().clamp(25.0, 300.0) as u32
+                            };
+                            if let Ok(mut st) = self.rt.app_state.lock() {
+                                let aid = st.active_tab_id;
+                                if let Some(t) = st.tabs.iter_mut().find(|t| t.id == aid) {
+                                    if t.zoom_pct != pct {
+                                        t.zoom_pct = pct;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 UiCommand::ReloadTab { id } => {
                     let b_opt = self.rt.registry.lock().ok().and_then(|r| r.tabs.get(id).cloned());
                     if let Some(b) = b_opt {
@@ -2084,7 +2104,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.8.0 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.8.2 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),

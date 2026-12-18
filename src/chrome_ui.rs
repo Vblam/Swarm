@@ -45,6 +45,28 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
     border-color: #9146ff;
     box-shadow: 0 0 0 2px rgba(145,70,255,0.25);
   }}
+  .theme-bg-layer {{
+    position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background-size: cover; background-position: center; background-repeat: no-repeat;
+    display: none;
+  }}
+  .theme-bg-scrim {{
+    position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    display: none;
+  }}
+  body.theme-custom .tabs-row,
+  body.theme-custom .nav-row,
+  body.theme-custom .bm-row {{
+    background: transparent !important;
+  }}
+  body.theme-custom .tab.active {{
+    background: linear-gradient(180deg, rgba(255,255,255,0.12), var(--bar) 90%);
+    box-shadow: inset 0 2px 0 var(--kick);
+  }}
+  body.theme-custom .addr-input:focus {{
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(145,70,255,0.28);
+  }}
   .home-avatar {{
     width: 18px; height: 18px; border-radius: 50%; object-fit: cover;
     border: 1px solid rgba(145,70,255,0.65);
@@ -337,6 +359,8 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
 </style>
 </head>
 <body>
+  <div class="theme-bg-layer" id="themeBgLayer"></div>
+  <div class="theme-bg-scrim" id="themeBgScrim"></div>
   <div class="tabs-row" id="tabsRow">
     <button class="new-tab-btn" id="newTabBtn" title="New Tab (Ctrl+T)">+</button>
   </div>
@@ -512,19 +536,57 @@ function renderTabs(data) {{
   const tabs = data.tabs || [];
 
   const th = data.theme || 'juicer';
+  const ct = data.custom_theme || {{}};
+  const bgLayer = document.getElementById('themeBgLayer');
+  const bgScrim = document.getElementById('themeBgScrim');
   document.body.classList.toggle('theme-juicer', th === 'juicer');
-  if (THEME_ACCENTS[th]) {{
-    document.documentElement.style.setProperty('--accent', THEME_ACCENTS[th]);
-  }}
-  if (th === 'juicer') {{
-    document.documentElement.style.setProperty('--bg', '#07060d');
-    document.documentElement.style.setProperty('--bar', '#100d1d');
-  }} else if (th === 'oled') {{
-    document.documentElement.style.setProperty('--bg', '#000000');
-    document.documentElement.style.setProperty('--bar', '#09090b');
+  document.body.classList.toggle('theme-custom', th === 'custom');
+  if (th === 'custom') {{
+    document.documentElement.style.setProperty('--accent', ct.accent || '#9146ff');
+    document.documentElement.style.setProperty('--kick', ct.accent2 || '#53fc18');
+    document.documentElement.style.setProperty('--bar', ct.bar || '#100d1d');
+    document.documentElement.style.setProperty('--bg', ct.bg || '#07060d');
+    document.documentElement.style.setProperty('--text', ct.text || '#f3f4f6');
+    const bgSrc = ct.bg_url === 'local'
+      ? `${{API}}/assets/theme_bg?token=${{encodeURIComponent(TOKEN)}}&v=${{ct.bg_version || 0}}`
+      : (ct.bg_url || '');
+    if (bgLayer && bgScrim && bgSrc) {{
+      const nextBg = `url("${{bgSrc}}")`;
+      if (bgLayer.dataset.src !== nextBg) {{
+        bgLayer.style.backgroundImage = nextBg;
+        bgLayer.dataset.src = nextBg;
+      }}
+      bgLayer.style.filter = ct.bg_blur > 0 ? `blur(${{ct.bg_blur}}px)` : 'none';
+      bgLayer.style.display = 'block';
+      const op = Math.min(100, Math.max(0, ct.bg_opacity ?? 40)) / 100;
+      bgScrim.style.background = `rgba(7,6,13,${{op.toFixed(2)}})`;
+      bgScrim.style.display = 'block';
+    }} else if (bgLayer && bgScrim) {{
+      bgLayer.style.display = 'none';
+      bgLayer.dataset.src = '';
+      bgScrim.style.display = 'none';
+    }}
   }} else {{
-    document.documentElement.style.setProperty('--bg', '#0b0e14');
-    document.documentElement.style.setProperty('--bar', '#111622');
+    if (bgLayer && bgScrim) {{
+      bgLayer.style.display = 'none';
+      bgLayer.dataset.src = '';
+      bgScrim.style.display = 'none';
+    }}
+    document.documentElement.style.setProperty('--kick', '#53fc18');
+    document.documentElement.style.setProperty('--text', '#f3f4f6');
+    if (THEME_ACCENTS[th]) {{
+      document.documentElement.style.setProperty('--accent', THEME_ACCENTS[th]);
+    }}
+    if (th === 'juicer') {{
+      document.documentElement.style.setProperty('--bg', '#07060d');
+      document.documentElement.style.setProperty('--bar', '#100d1d');
+    }} else if (th === 'oled') {{
+      document.documentElement.style.setProperty('--bg', '#000000');
+      document.documentElement.style.setProperty('--bar', '#09090b');
+    }} else {{
+      document.documentElement.style.setProperty('--bg', '#0b0e14');
+      document.documentElement.style.setProperty('--bar', '#111622');
+    }}
   }}
 
   latestTabsCache = tabs;

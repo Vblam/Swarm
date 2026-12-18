@@ -142,6 +142,7 @@ pub enum UiCommand {
     DownloadControl { id: u32, action: String },
     ReloadTab { id: u64 },
     MuteOtherTabs { keep_id: u64 },
+    SyncActiveZoom,
     DuplicateTab { id: u64 },
     CloseOtherTabs { id: u64 },
     ReorderTab { from_id: u64, to_id: u64 },
@@ -281,7 +282,7 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, String)>
                         break;
                     }
                 }
-                if buf.len() > 262_144 {
+                if buf.len() > 16_777_216 {
                     return None;
                 }
             }
@@ -311,6 +312,77 @@ fn send_png(stream: &mut TcpStream, bytes: &[u8]) {
     let _ = stream.flush();
 }
 
+fn send_media(stream: &mut TcpStream, content_type: &str, bytes: &[u8]) {
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+        bytes.len()
+    );
+    let _ = stream.write_all(header.as_bytes());
+    let _ = stream.write_all(bytes);
+    let _ = stream.flush();
+}
+
+fn find_local_theme_bg() -> Option<(std::path::PathBuf, &'static str)> {
+    let dir = crate::settings::data_dir();
+    for (ext, mime) in [
+        ("gif", "image/gif"),
+        ("webp", "image/webp"),
+        ("png", "image/png"),
+        ("jpg", "image/jpeg"),
+        ("jpeg", "image/jpeg"),
+    ] {
+        let p = dir.join(format!("theme_bg.{ext}"));
+        if p.exists() {
+            return Some((p, mime));
+        }
+    }
+    None
+}
+
+fn clear_local_theme_bg_files() {
+    let dir = crate::settings::data_dir();
+    for ext in ["gif", "webp", "png", "jpg", "jpeg"] {
+        let _ = std::fs::remove_file(dir.join(format!("theme_bg.{ext}")));
+    }
+}
+
+fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if clean.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity((clean.len() * 3) / 4);
+    let mut i = 0;
+    while i < clean.len() {
+        let a = val(clean[i])?;
+        let b = if i + 1 < clean.len() { val(clean[i + 1])? } else { break };
+        out.push((a << 2) | (b >> 4));
+        if i + 2 < clean.len() && clean[i + 2] != b'=' {
+            let c = val(clean[i + 2])?;
+            out.push((b << 4) | (c >> 2));
+            if i + 3 < clean.len() && clean[i + 3] != b'=' {
+                let d = val(clean[i + 3])?;
+                out.push((c << 6) | d);
+            }
+        }
+        i += 4;
+    }
+    Some(out)
+}
+
 fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: Arc<str>) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(3)));
@@ -337,6 +409,75 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
             return;
         }
 
+        ("GET", "/assets/theme_bg") => {
+            if let Some((path, mime)) = find_local_theme_bg() {
+                if let Ok(bytes) = std::fs::read(&path) {
+                    send_media(&mut stream, mime, &bytes);
+                    return;
+                }
+            }
+            send_response(&mut stream, "404 Not Found", r#"{"error":"no theme bg"}"#);
+            return;
+        }
+
+        ("POST", "/api/theme/upload") => {
+            let filename = json_body
+                .get("filename")
+                .and_then(|v| v.as_str())
+                .unwrap_or("bg.png")
+                .to_lowercase();
+            let data_url = json_body
+                .get("data_url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let ext = if filename.ends_with(".gif") || data_url.starts_with("data:image/gif") {
+                "gif"
+            } else if filename.ends_with(".webp") || data_url.starts_with("data:image/webp") {
+                "webp"
+            } else if filename.ends_with(".jpg") || filename.ends_with(".jpeg") || data_url.starts_with("data:image/jpeg") {
+                "jpg"
+            } else {
+                "png"
+            };
+            let b64 = data_url
+                .split_once(',')
+                .map(|(_, rest)| rest)
+                .unwrap_or(data_url);
+            if let Some(bytes) = decode_base64(b64) {
+                if bytes.len() <= 12 * 1024 * 1024 {
+                    clear_local_theme_bg_files();
+                    let out_path = crate::settings::data_dir().join(format!("theme_bg.{ext}"));
+                    if std::fs::write(&out_path, &bytes).is_ok() {
+                        if let Ok(mut st) = state.lock() {
+                            st.settings.theme = "custom".to_string();
+                            st.settings.custom_theme.bg_url = "local".to_string();
+                            st.settings.custom_theme.bg_version = st.settings.custom_theme.bg_version.wrapping_add(1);
+                            let _ = save_settings(&st.settings);
+                            let ver = st.settings.custom_theme.bg_version;
+                            send_response(&mut stream, "200 OK", &format!(r#"{{"ok":true,"bg_version":{ver}}}"#));
+                            return;
+                        }
+                    }
+                } else {
+                    send_response(&mut stream, "413 Payload Too Large", r#"{"error":"file exceeds 12MB"}"#);
+                    return;
+                }
+            }
+            send_response(&mut stream, "400 Bad Request", r#"{"error":"invalid image data"}"#);
+            return;
+        }
+
+        ("POST", "/api/theme/clear_bg") => {
+            clear_local_theme_bg_files();
+            if let Ok(mut st) = state.lock() {
+                st.settings.custom_theme.bg_url.clear();
+                st.settings.custom_theme.bg_version = st.settings.custom_theme.bg_version.wrapping_add(1);
+                let _ = save_settings(&st.settings);
+            }
+            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            return;
+        }
+
         ("GET", "/chrome") => {
             if let Ok(st) = state.lock() {
                 let html = chrome_ui::render_chrome_html(st.port, &st.token);
@@ -356,6 +497,7 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
         }
 
         ("GET", "/api/tabs") => {
+            dispatch_ui(&state, UiCommand::SyncActiveZoom);
             if let Ok(st) = state.lock() {
                 let active_dl_list: Vec<&DownloadEntry> = st
                     .downloads
@@ -417,6 +559,7 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                     "show_bookmarks_bar": st.settings.show_bookmarks_bar,
                     "bookmarks": st.bookmarks,
                     "theme": st.settings.theme,
+                    "custom_theme": st.settings.custom_theme,
                     "active_downloads": active_downloads,
                     "download_progress": download_progress,
                     "download_done_count": download_done_count,
@@ -947,6 +1090,32 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 }
                 if let Some(v) = json_body.get("update_repo").and_then(|x| x.as_str()) {
                     st.settings.update_repo = v.trim().to_string();
+                }
+                if let Some(ct) = json_body.get("custom_theme") {
+                    if let Some(v) = ct.get("accent").and_then(|x| x.as_str()) {
+                        st.settings.custom_theme.accent = v.trim().to_string();
+                    }
+                    if let Some(v) = ct.get("accent2").and_then(|x| x.as_str()) {
+                        st.settings.custom_theme.accent2 = v.trim().to_string();
+                    }
+                    if let Some(v) = ct.get("bar").and_then(|x| x.as_str()) {
+                        st.settings.custom_theme.bar = v.trim().to_string();
+                    }
+                    if let Some(v) = ct.get("bg").and_then(|x| x.as_str()) {
+                        st.settings.custom_theme.bg = v.trim().to_string();
+                    }
+                    if let Some(v) = ct.get("text").and_then(|x| x.as_str()) {
+                        st.settings.custom_theme.text = v.trim().to_string();
+                    }
+                    if let Some(v) = ct.get("bg_url").and_then(|x| x.as_str()) {
+                        st.settings.custom_theme.bg_url = v.trim().to_string();
+                    }
+                    if let Some(v) = ct.get("bg_opacity").and_then(|x| x.as_u64()) {
+                        st.settings.custom_theme.bg_opacity = (v as u8).min(100);
+                    }
+                    if let Some(v) = ct.get("bg_blur").and_then(|x| x.as_u64()) {
+                        st.settings.custom_theme.bg_blur = (v as u8).min(20);
+                    }
                 }
                 if let Some(v) = json_body.get("enable_adblock").and_then(|x| x.as_bool()) {
                     st.settings.enable_adblock = v;
