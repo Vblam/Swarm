@@ -46,18 +46,22 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
     box-shadow: 0 0 0 2px rgba(145,70,255,0.25);
   }}
   .theme-bg-layer {{
-    position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    position: fixed; inset: 0; z-index: 0; pointer-events: none;
     background-size: cover; background-position: center; background-repeat: no-repeat;
     display: none;
   }}
   .theme-bg-scrim {{
-    position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    position: fixed; inset: 0; z-index: 1; pointer-events: none;
     display: none;
   }}
   body.theme-custom .tabs-row,
   body.theme-custom .nav-row,
   body.theme-custom .bm-row {{
+    position: relative; z-index: 2;
     background: transparent !important;
+  }}
+  body.theme-custom .overlay-wrap {{
+    position: relative; z-index: 20;
   }}
   body.theme-custom .tab.active {{
     background: linear-gradient(180deg, rgba(255,255,255,0.12), var(--bar) 90%);

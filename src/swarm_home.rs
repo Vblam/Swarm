@@ -59,13 +59,17 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
   }}
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   .ct-bg-layer {{
-    position: fixed; inset: 0; z-index: -2; pointer-events: none;
+    position: fixed; inset: 0; z-index: 0; pointer-events: none;
     background-size: cover; background-position: center; background-repeat: no-repeat;
     display: none;
   }}
   .ct-bg-scrim {{
-    position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    position: fixed; inset: 0; z-index: 1; pointer-events: none;
     display: none;
+  }}
+  body > *:not(.ct-bg-layer):not(.ct-bg-scrim) {{
+    position: relative;
+    z-index: 2;
   }}
   .ct-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 10px 0 12px; }}
   .ct-swatch {{ display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); font-size: 12px; }}

@@ -2,7 +2,7 @@
 ; Default install location: C:\Program Files\Swarm
 
 #define MyAppName "Swarm"
-#define MyAppVersion "0.8.4"
+#define MyAppVersion "0.8.5"
 #define MyAppPublisher "Swarm Browser"
 #define MyAppExeName "swarm.exe"
 
