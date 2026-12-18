@@ -74,7 +74,18 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
     background: var(--bar); color: var(--text);
     border-color: var(--border);
   }}
-  .tab.pinned {{
+  .tab.sleeping {{
+  opacity: 0.56;
+}}
+.tab.sleeping:hover {{
+  opacity: 0.88;
+}}
+.btn.gm-on {{
+  border-color: rgba(34,197,94,0.85);
+  color: #86efac;
+  background: rgba(34,197,94,0.16);
+}}
+.tab.pinned {{
     min-width: 40px; max-width: 44px; flex: 0 0 42px;
     padding: 0; justify-content: center; gap: 0;
   }}
@@ -329,6 +340,7 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
     <button class="btn" id="darkBtn" title="Force Dark Mode for this site (Ctrl+Shift+D)">🌙</button>
     <button class="btn" id="bmBtn" title="Bookmark current tab (Ctrl+D)">★</button>
     <button class="btn dl-btn" id="dlBtn" title="Downloads"><span id="dlLabel">↓</span><span class="dl-bar-track"><span class="dl-bar-fill" id="dlBarFill"></span></span></button>
+    <button class="btn" id="gameModeBtn" title="Game Mode: hibernate background tabs for 16GB gaming">🎮</button>
     <button class="btn hud-pill" id="ramPill" title="Live Swarm RAM (click to trim memory)">⚡ -- MB</button>
     <button class="btn shield-on" id="shieldBtn" title="Toggle Swarm Shields (ads blocked this session)">🛡 ON</button>
     <button class="btn upd" id="updBtn" title="Update available">Update</button>
@@ -380,6 +392,7 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
       <button id="tmPin">📌 Pin / Unpin Tab</button>
       <button id="tmDup">⧉ Duplicate Tab</button>
       <button id="tmMute">🔇 Mute / Unmute</button>
+      <button id="tmSleep">💤 Sleep Tab (0 MB)</button>
       <button id="tmCloseOthers">✕ Close Other Tabs</button>
       <button id="tmClose">× Close Tab</button>
     </div>
@@ -494,7 +507,7 @@ function renderTabs(data) {{
 
   latestTabsCache = tabs;
   latestBookmarksCache = data.bookmarks || [];
-  const sig = JSON.stringify([activeTabId, tabs.map(t => [t.id, t.title, t.url, t.muted, !!t.has_audio, !!t.pinned])]);
+  const sig = JSON.stringify([activeTabId, tabs.map(t => [t.id, t.title, t.url, t.muted, !!t.has_audio, !!t.pinned, !!t.sleeping])]);
   if (sig !== lastTabsSig) {{
     lastTabsSig = sig;
     const row = document.getElementById('tabsRow');
@@ -503,8 +516,8 @@ function renderTabs(data) {{
 
     tabs.forEach(t => {{
       const el = document.createElement('div');
-      el.className = 'tab' + (t.id === activeTabId ? ' active' : '') + (t.pinned ? ' pinned' : '');
-      el.title = (t.pinned ? '📌 ' : '') + (t.title || t.url);
+      el.className = 'tab' + (t.id === activeTabId ? ' active' : '') + (t.pinned ? ' pinned' : '') + (t.sleeping ? ' sleeping' : '');
+      el.title = (t.sleeping ? '💤 Sleeping (0 MB) — ' : '') + (t.pinned ? '📌 ' : '') + (t.title || t.url);
       el.draggable = true;
       el.ondragstart = (e) => {{ draggedTabId = t.id; e.dataTransfer.effectAllowed = 'move'; }};
       el.ondragover = (e) => {{ e.preventDefault(); el.classList.add('drag-over'); }};
@@ -548,7 +561,7 @@ function renderTabs(data) {{
 
       const title = document.createElement('span');
       title.className = 'tab-title';
-      title.textContent = t.title || 'New Tab';
+      title.textContent = (t.sleeping ? '💤 ' : '') + (t.title || 'New Tab');
 
       el.append(title);
 
@@ -596,6 +609,16 @@ function renderTabs(data) {{
   const blocked = data.ads_blocked || 0;
   shieldBtn.textContent = on ? (blocked > 0 ? `🛡 ${{blocked}}` : '🛡 ON') : '🛡 OFF';
   shieldBtn.className = 'btn ' + (on ? 'shield-on' : 'shield-off');
+
+  const gmBtn = document.getElementById('gameModeBtn');
+  if (gmBtn) {{
+    const gmOn = !!data.game_mode;
+    const sc = data.sleeping_count || 0;
+    gmBtn.className = 'btn' + (gmOn ? ' gm-on' : '');
+    gmBtn.title = gmOn
+      ? `Game Mode ON (${{sc}} sleeping tab${{sc === 1 ? '' : 's'}} · 2m auto-sleep)`
+      : `Game Mode: hibernate background tabs (${{sc}} sleeping)`;
+  }}
 
   const ramPill = document.getElementById('ramPill');
   const ramMb = data.ram_mb || 0;
@@ -1035,6 +1058,8 @@ document.getElementById('addrInput').onfocus = function() {{
   this.select();
 }};
 
+document.getElementById('gameModeBtn').onclick = () => api('POST', '/api/game_mode').then(refresh);
+
 document.getElementById('ramPill').onclick = async () => {{
   const pill = document.getElementById('ramPill');
   pill.style.borderColor = 'rgba(34,197,94,0.85)';
@@ -1060,15 +1085,18 @@ function openTabMenu(tab, x, y) {{
   const menu = document.getElementById('tabMenu');
   document.getElementById('tmPin').textContent = tab.pinned ? '📌 Unpin Tab' : '📌 Pin Tab';
   document.getElementById('tmMute').textContent = tab.muted ? '🔊 Unmute Tab' : '🔇 Mute Tab';
+  const sleepBtn = document.getElementById('tmSleep');
+  sleepBtn.style.display = (tab.id === activeTabId || tab.sleeping) ? 'none' : 'block';
   menu.style.left = `${{Math.min(window.innerWidth - 186, Math.max(8, x))}}px`;
   menu.style.top = '34px';
   menu.classList.add('show');
-  setOverlay(96);
+  setOverlay(128);
 }}
 
 document.getElementById('tmPin').onclick = () => {{ if (tabMenuTarget) api('POST', '/api/tabs/pin', {{ id: tabMenuTarget.id }}).then(refresh); closeOverlays(); }};
 document.getElementById('tmDup').onclick = () => {{ if (tabMenuTarget) api('POST', '/api/tabs/duplicate', {{ id: tabMenuTarget.id }}).then(refresh); closeOverlays(); }};
 document.getElementById('tmMute').onclick = () => {{ if (tabMenuTarget) api('POST', '/api/tabs/mute', {{ id: tabMenuTarget.id }}).then(refresh); closeOverlays(); }};
+document.getElementById('tmSleep').onclick = () => {{ if (tabMenuTarget) api('POST', '/api/tabs/sleep', {{ id: tabMenuTarget.id }}).then(refresh); closeOverlays(); }};
 document.getElementById('tmCloseOthers').onclick = () => {{ if (tabMenuTarget) api('POST', '/api/tabs/close_others', {{ id: tabMenuTarget.id }}).then(refresh); closeOverlays(); }};
 document.getElementById('tmClose').onclick = () => {{ if (tabMenuTarget) api('POST', '/api/tabs/close', {{ id: tabMenuTarget.id }}).then(refresh); closeOverlays(); }};
 
@@ -1137,7 +1165,12 @@ document.addEventListener('keydown', (e) => {{
 }});
 
 refresh();
-setInterval(refresh, 750);
+setInterval(() => {{
+  if (!document.hidden) refresh();
+}}, 1500);
+document.addEventListener('visibilitychange', () => {{
+  if (!document.hidden) refresh();
+}});
 </script>
 </body>
 </html>

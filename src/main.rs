@@ -209,6 +209,159 @@ struct SharedRuntime {
 unsafe impl Send for SharedRuntime {}
 unsafe impl Sync for SharedRuntime {}
 
+fn now_epoch_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn spawn_sleeping_tab_on_ui(rt: &SharedRuntime, url: String, title: String) {
+    let Ok(mut st) = rt.app_state.lock() else { return };
+    let tab_id = st.next_tab_id;
+    st.next_tab_id += 1;
+    let init_title = if title.trim().is_empty() {
+        if url.starts_with("http://127.0.0.1:") {
+            "New Tab".to_string()
+        } else {
+            url.clone()
+        }
+    } else {
+        title
+    };
+    st.tabs.push(TabSummary {
+        id: tab_id,
+        title: init_title,
+        url,
+        is_loading: false,
+        can_go_back: false,
+        can_go_forward: false,
+        muted: false,
+        has_audio: false,
+        volume: 100,
+        speed: 1.0,
+        pinned: false,
+        sleeping: true,
+        last_active: now_epoch_secs(),
+        hwnd: None,
+    });
+}
+
+fn wake_tab_on_ui(rt: &SharedRuntime, id: u64) {
+    let parent_hwnd = win_host::main_hwnd();
+    if parent_hwnd == 0 {
+        return;
+    }
+    let target_url = {
+        let Ok(mut st) = rt.app_state.lock() else { return };
+        let Some(tab) = st.tabs.iter_mut().find(|t| t.id == id) else { return };
+        tab.sleeping = false;
+        tab.is_loading = true;
+        tab.last_active = now_epoch_secs();
+        tab.url.clone()
+    };
+    let (w, h) = win_host::client_size(parent_hwnd);
+    let ch = win_host::current_chrome_height();
+    let bounds = Rect {
+        x: 0,
+        y: ch,
+        width: w,
+        height: (h - ch).max(1),
+    };
+    let window_info = WindowInfo {
+        runtime_style: RuntimeStyle::ALLOY,
+        ..Default::default()
+    }
+    .set_as_child(isize_to_cef_hwnd(parent_hwnd), &bounds);
+
+    let mut client = Some(SwarmClient::new(rt.clone(), id, false));
+    let url_cs = CefString::from(target_url.as_str());
+    let b_settings = CefBrowserSettings {
+        background_color: 0xFF07060D,
+        ..Default::default()
+    };
+    browser_host_create_browser(
+        Some(&window_info),
+        client.as_mut(),
+        Some(&url_cs),
+        Some(&b_settings),
+        None,
+        None,
+    );
+}
+
+fn sleep_tab_on_ui(rt: &SharedRuntime, id: u64) {
+    let can_sleep = {
+        let Ok(st) = rt.app_state.lock() else { return };
+        if st.active_tab_id == id {
+            false
+        } else if let Some(t) = st.tabs.iter().find(|t| t.id == id) {
+            !t.sleeping && !t.url.starts_with("http://127.0.0.1:") && !t.url.starts_with("swarm://")
+        } else {
+            false
+        }
+    };
+    if !can_sleep {
+        return;
+    }
+    if let Some(browser) = rt.registry.lock().ok().and_then(|mut r| r.tabs.remove(&id)) {
+        if let Some(host) = browser.host() {
+            host.close_browser(1);
+        }
+    }
+    if let Ok(mut st) = rt.app_state.lock() {
+        if let Some(t) = st.tabs.iter_mut().find(|t| t.id == id) {
+            t.sleeping = true;
+            t.is_loading = false;
+            t.has_audio = false;
+            t.hwnd = None;
+        }
+    }
+}
+
+fn sweep_idle_tabs_on_ui(rt: &SharedRuntime, force_game_mode: bool) {
+    let now = now_epoch_secs();
+    let to_sleep: Vec<u64> = {
+        let Ok(st) = rt.app_state.lock() else { return };
+        let mins = if st.game_mode {
+            2u64
+        } else {
+            st.settings.tab_sleep_minutes as u64
+        };
+        if !force_game_mode && mins == 0 {
+            return;
+        }
+        let max_idle_secs = mins.saturating_mul(60);
+        let active_id = st.active_tab_id;
+        st.tabs
+            .iter()
+            .filter(|t| {
+                if t.id == active_id || t.sleeping || t.pinned || t.has_audio {
+                    return false;
+                }
+                if t.url.starts_with("http://127.0.0.1:") || t.url.starts_with("swarm://") {
+                    return false;
+                }
+                let lower = t.url.to_lowercase();
+                if !force_game_mode
+                    && st
+                        .settings
+                        .keep_alive_sites
+                        .iter()
+                        .any(|k| !k.is_empty() && lower.contains(&k.to_lowercase()))
+                {
+                    return false;
+                }
+                force_game_mode || now.saturating_sub(t.last_active) >= max_idle_secs
+            })
+            .map(|t| t.id)
+            .collect()
+    };
+    for tid in to_sleep {
+        sleep_tab_on_ui(rt, tid);
+    }
+}
+
 fn spawn_tab_on_ui(rt: &SharedRuntime, url_opt: Option<String>, activate: bool) {
     let (parent_hwnd, tab_id, target_url) = {
         let parent_hwnd = rt.registry.lock().map(|r| r.parent_hwnd).unwrap_or(0);
@@ -236,6 +389,8 @@ fn spawn_tab_on_ui(rt: &SharedRuntime, url_opt: Option<String>, activate: bool) 
             volume: 100,
             speed: 1.0,
             pinned: false,
+            sleeping: false,
+            last_active: now_epoch_secs(),
             hwnd: None,
         });
         if activate || st.active_tab_id == 0 {
@@ -302,17 +457,26 @@ fn sync_hidden_tabs(rt: &SharedRuntime, active_id: u64) {
 }
 
 fn switch_tab_on_ui(rt: &SharedRuntime, id: u64) {
-    let target_hwnd = {
+    let now = now_epoch_secs();
+    let (target_hwnd, needs_wake) = {
         let Ok(mut st) = rt.app_state.lock() else { return };
-        if let Some(tab) = st.tabs.iter().find(|t| t.id == id) {
+        let prev_id = st.active_tab_id;
+        if let Some(prev) = st.tabs.iter_mut().find(|t| t.id == prev_id) {
+            prev.last_active = now;
+        }
+        if let Some(tab) = st.tabs.iter_mut().find(|t| t.id == id) {
+            tab.last_active = now;
+            let wake = tab.sleeping || tab.hwnd.is_none();
             let hwnd = tab.hwnd;
             st.active_tab_id = id;
-            hwnd
+            (hwnd, wake)
         } else {
             return;
         }
     };
-    if let Some(hwnd) = target_hwnd {
+    if needs_wake {
+        wake_tab_on_ui(rt, id);
+    } else if let Some(hwnd) = target_hwnd {
         win_host::show_active_tab(hwnd);
     }
     sync_hidden_tabs(rt, id);
@@ -366,6 +530,12 @@ fn close_tab_on_ui(rt: &SharedRuntime, id: u64) {
         spawn_tab_on_ui(rt, None, true);
     } else if let Some(hwnd) = next_active_hwnd {
         win_host::show_active_tab(hwnd);
+        persist_session(&rt.app_state);
+    } else {
+        let active_id = rt.app_state.lock().ok().map(|s| s.active_tab_id).unwrap_or(0);
+        if active_id != 0 {
+            wake_tab_on_ui(rt, active_id);
+        }
         persist_session(&rt.app_state);
     }
 }
@@ -658,6 +828,23 @@ wrap_task! {
                             st.tabs.insert(insert_at, tab);
                         }
                     }
+                }
+                UiCommand::SleepTab { id } => {
+                    sleep_tab_on_ui(&self.rt, *id);
+                }
+                UiCommand::ToggleGameMode => {
+                    let turned_on = if let Ok(mut st) = self.rt.app_state.lock() {
+                        st.game_mode = !st.game_mode;
+                        st.game_mode
+                    } else {
+                        false
+                    };
+                    if turned_on {
+                        sweep_idle_tabs_on_ui(&self.rt, true);
+                    }
+                }
+                UiCommand::SweepIdleTabs => {
+                    sweep_idle_tabs_on_ui(&self.rt, false);
                 }
                 UiCommand::DuplicateTab { id } => {
                     let dup_url = self
@@ -1514,7 +1701,11 @@ wrap_browser_process_handler! {
                     } else {
                         idx == 0
                     };
-                    spawn_tab_on_ui(&self.rt, Some(saved.url), act);
+                    if act {
+                        spawn_tab_on_ui(&self.rt, Some(saved.url), true);
+                    } else {
+                        spawn_sleeping_tab_on_ui(&self.rt, saved.url, saved.title);
+                    }
                 }
                 if let Some(ext) = external_start {
                     spawn_tab_on_ui(&self.rt, Some(ext), true);
@@ -1665,6 +1856,18 @@ fn main() {
     }
 
     stats::start_ram_monitor();
+    {
+        let sweeper_state = app_state.clone();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(30));
+                let cb = sweeper_state.lock().ok().and_then(|s| s.ui_dispatch.clone());
+                if let Some(f) = cb {
+                    f(UiCommand::SweepIdleTabs);
+                }
+            }
+        });
+    }
     let api_port = local_api::start_local_api(app_state.clone());
     let home_url = {
         let token = app_state
@@ -1697,7 +1900,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.5.8 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.6.0 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),

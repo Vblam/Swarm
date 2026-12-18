@@ -47,8 +47,8 @@ impl Default for BrowserSettings {
 
         Self {
             gpu_backend: "d3d11".to_string(),
-            renderer_process_limit: 4,
-            js_heap_limit_mb: 320,
+            renderer_process_limit: 3,
+            js_heap_limit_mb: 384,
             hardware_video_decode: true,
             tab_sleep_minutes: 5,
             enable_adblock: true,

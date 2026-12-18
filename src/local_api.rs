@@ -31,6 +31,9 @@ pub struct TabSummary {
     pub volume: u32,
     pub speed: f64,
     pub pinned: bool,
+    pub sleeping: bool,
+    #[serde(skip)]
+    pub last_active: u64,
     #[serde(skip)]
     pub hwnd: Option<isize>,
 }
@@ -78,6 +81,9 @@ pub enum UiCommand {
     SetActiveVolume { percent: u32 },
     SetActiveSpeed { rate: f64 },
     TogglePinTab { id: u64 },
+    SleepTab { id: u64 },
+    ToggleGameMode,
+    SweepIdleTabs,
     DuplicateTab { id: u64 },
     CloseOtherTabs { id: u64 },
     ReorderTab { from_id: u64, to_id: u64 },
@@ -103,6 +109,7 @@ pub struct AppState {
     pub port: u16,
     pub tabs: Vec<TabSummary>,
     pub active_tab_id: u64,
+    pub game_mode: bool,
     pub next_tab_id: u64,
     pub ui_dispatch: Option<UiDispatcher>,
 }
@@ -353,6 +360,8 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
                     "active_speed": active_speed,
                     "ads_blocked": crate::stats::ads_blocked(),
                     "ram_mb": crate::stats::ram_mb(),
+                    "game_mode": st.game_mode,
+                    "sleeping_count": st.tabs.iter().filter(|t| t.sleeping).count(),
                     "has_update": st.update_info.is_some(),
                     "update_version": st.update_info.as_ref().map(|u| u.version.clone()),
                 });
@@ -457,6 +466,20 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
             crate::stats::trim_swarm_working_sets();
             let mb = crate::stats::ram_mb();
             send_response(&mut stream, "200 OK", &format!(r#"{{"ok":true,"ram_mb":{mb}}}"#));
+        }
+
+        ("POST", "/api/tabs/sleep") => {
+            if let Some(id) = json_body.get("id").and_then(|v| v.as_u64()) {
+                dispatch_ui(&state, UiCommand::SleepTab { id });
+                send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+                return;
+            }
+            send_response(&mut stream, "400 Bad Request", r#"{"error":"missing id"}"#);
+        }
+
+        ("POST", "/api/game_mode") => {
+            dispatch_ui(&state, UiCommand::ToggleGameMode);
+            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
         }
 
         ("POST", "/api/chrome/overlay") => {
@@ -990,6 +1013,7 @@ pub fn create_shared_state(
         port: 0,
         tabs: Vec::new(),
         active_tab_id: 0,
+        game_mode: false,
         next_tab_id: 1,
         ui_dispatch: None,
     }))
