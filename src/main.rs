@@ -39,7 +39,7 @@ use cef::{
     CommandLine, DictionaryValue, DisplayHandler, DownloadHandler, DownloadItem,
     DownloadItemCallback, Frame, ImplApp, ImplBeforeDownloadCallback, ImplBrowser,
     ImplBrowserHost, ImplBrowserProcessHandler, ImplClient, ImplDisplayHandler,
-    ImplDownloadHandler, ImplDownloadItem, ImplFrame, ImplLifeSpanHandler, ImplLoadHandler,
+    ImplDownloadHandler, ImplDownloadItem, ImplDownloadItemCallback, ImplFrame, ImplLifeSpanHandler, ImplLoadHandler,
     ImplRequest, ImplRequestHandler, ImplResourceRequestHandler, ImplTask, LifeSpanHandler,
     LoadHandler, PopupFeatures, Rect, Request, RequestHandler, ResourceRequestHandler,
     ReturnValue, RuntimeStyle, Settings as CefSettings, Task, ThreadId, TransitionType,
@@ -202,6 +202,7 @@ struct BrowserRegistry {
     parent_hwnd: isize,
     chrome_browser: Option<Browser>,
     tabs: HashMap<u64, Browser>,
+    dl_callbacks: HashMap<u32, DownloadItemCallback>,
 }
 
 unsafe impl Send for BrowserRegistry {}
@@ -221,6 +222,13 @@ fn now_epoch_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn now_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }
 
@@ -854,6 +862,76 @@ wrap_task! {
                 UiCommand::SweepIdleTabs => {
                     sweep_idle_tabs_on_ui(&self.rt, false);
                 }
+                UiCommand::DownloadControl { id, action } => {
+                    let dl_id = *id;
+                    let act = action.as_str();
+                    match act {
+                        "pause" => {
+                            if let Some(cb) = self.rt.registry.lock().ok().and_then(|r| r.dl_callbacks.get(&dl_id).cloned()) {
+                                cb.pause();
+                            }
+                            if let Ok(mut st) = self.rt.app_state.lock() {
+                                if let Some(d) = st.downloads.iter_mut().find(|d| d.id == dl_id) {
+                                    d.paused = true;
+                                    d.stalled = false;
+                                    d.speed_bps = 0;
+                                }
+                            }
+                        }
+                        "resume" => {
+                            if let Some(cb) = self.rt.registry.lock().ok().and_then(|r| r.dl_callbacks.get(&dl_id).cloned()) {
+                                cb.resume();
+                            }
+                            if let Ok(mut st) = self.rt.app_state.lock() {
+                                if let Some(d) = st.downloads.iter_mut().find(|d| d.id == dl_id) {
+                                    d.paused = false;
+                                    d.stalled = false;
+                                    d.last_progress_ms = now_epoch_ms();
+                                }
+                            }
+                        }
+                        "cancel" => {
+                            if let Some(cb) = self.rt.registry.lock().ok().and_then(|mut r| r.dl_callbacks.remove(&dl_id)) {
+                                cb.cancel();
+                            }
+                            if let Ok(mut st) = self.rt.app_state.lock() {
+                                if let Some(d) = st.downloads.iter_mut().find(|d| d.id == dl_id) {
+                                    d.canceled = true;
+                                    d.in_progress = false;
+                                    d.paused = false;
+                                    d.stalled = false;
+                                    d.speed_bps = 0;
+                                }
+                            }
+                        }
+                        "retry" => {
+                            let retry_url = if let Ok(mut st) = self.rt.app_state.lock() {
+                                if let Some(d) = st.downloads.iter_mut().find(|d| d.id == dl_id) {
+                                    let u = d.url.clone();
+                                    d.canceled = true;
+                                    d.in_progress = false;
+                                    d.paused = false;
+                                    d.stalled = false;
+                                    d.speed_bps = 0;
+                                    Some(u)
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            };
+                            if let Some(cb) = self.rt.registry.lock().ok().and_then(|mut r| r.dl_callbacks.remove(&dl_id)) {
+                                cb.cancel();
+                            }
+                            if let Some(u) = retry_url {
+                                if !u.trim().is_empty() {
+                                    spawn_tab_on_ui(&self.rt, Some(u), false);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 UiCommand::DuplicateTab { id } => {
                     let dup_url = self
                         .rt
@@ -1080,6 +1158,10 @@ wrap_download_handler! {
                             complete: false,
                             canceled: false,
                             in_progress: true,
+                            paused: false,
+                            stalled: false,
+                            speed_bps: 0,
+                            last_progress_ms: now_epoch_ms(),
                             auto_close_tab_id,
                         },
                     );
@@ -1102,7 +1184,7 @@ wrap_download_handler! {
             &self,
             _browser: Option<&mut Browser>,
             download_item: Option<&mut DownloadItem>,
-            _callback: Option<&mut DownloadItemCallback>,
+            callback: Option<&mut DownloadItemCallback>,
         ) {
             let Some(item) = download_item else { return };
             let id = item.id();
@@ -1115,11 +1197,22 @@ wrap_download_handler! {
             let is_done = raw_complete
                 || (!canceled && !raw_in_progress && (pct >= 100 || (total > 0 && received >= total)));
 
+            if let Ok(mut reg) = self.rt.registry.lock() {
+                if is_done || canceled {
+                    reg.dl_callbacks.remove(&id);
+                } else if let Some(cb) = callback {
+                    reg.dl_callbacks.insert(id, cb.clone());
+                }
+            }
+
+            let now = now_epoch_ms();
             let mut close_tab_cmd: Option<(local_api::UiDispatcher, u64)> = None;
 
             if let Ok(mut st) = self.rt.app_state.lock() {
                 let mut close_tid: Option<u64> = None;
                 if let Some(entry) = st.downloads.iter_mut().find(|d| d.id == id) {
+                    let prev_bytes = entry.received_bytes;
+                    let prev_ms = entry.last_progress_ms;
                     let mut final_received = received;
                     let mut final_total = total;
                     if is_done {
@@ -1135,14 +1228,30 @@ wrap_download_handler! {
                             final_total = final_received;
                         }
                     }
+
+                    if final_received > prev_bytes {
+                        let dt_ms = now.saturating_sub(prev_ms).max(1);
+                        let delta = final_received.saturating_sub(prev_bytes);
+                        entry.speed_bps = ((delta as i128 * 1000) / dt_ms as i128) as i64;
+                        entry.last_progress_ms = now;
+                        entry.stalled = false;
+                    } else if raw_in_progress && !is_done && !canceled && !entry.paused {
+                        if now.saturating_sub(prev_ms) > 6000 {
+                            entry.stalled = true;
+                            entry.speed_bps = 0;
+                        }
+                    }
+
                     entry.received_bytes = final_received;
                     entry.total_bytes = final_total;
                     entry.percent = if is_done { 100 } else { pct };
                     entry.complete = is_done;
                     entry.canceled = canceled;
                     entry.in_progress = raw_in_progress && !is_done && !canceled;
-
                     if is_done || canceled {
+                        entry.paused = false;
+                        entry.stalled = false;
+                        entry.speed_bps = 0;
                         close_tid = entry.auto_close_tab_id.take();
                     }
                 }
@@ -1801,6 +1910,7 @@ fn main() {
         parent_hwnd: 0,
         chrome_browser: None,
         tabs: HashMap::new(),
+        dl_callbacks: HashMap::new(),
     }));
     let rt = SharedRuntime {
         adblock: adblock_arc,
@@ -1922,7 +2032,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.7.5 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.7.6 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),

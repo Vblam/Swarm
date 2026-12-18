@@ -762,19 +762,62 @@ function renderDlPop(items) {{
     name.className = 'dl-item-name';
     name.textContent = d.filename || d.url;
     name.title = d.filename || d.url;
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;gap:4px;flex-shrink:0;';
+    if (isActive) {{
+      const ppBtn = document.createElement('button');
+      ppBtn.className = 'dl-mini-btn';
+      ppBtn.textContent = d.paused ? '▶' : '⏸';
+      ppBtn.title = d.paused ? 'Resume download' : 'Pause download';
+      ppBtn.onclick = () => api('POST', '/api/downloads/control', {{ id: d.id, action: d.paused ? 'resume' : 'pause' }}).then(refresh);
+      actions.appendChild(ppBtn);
+
+      if (d.stalled) {{
+        const retryBtn = document.createElement('button');
+        retryBtn.className = 'dl-mini-btn';
+        retryBtn.textContent = '↻';
+        retryBtn.title = 'Restart stalled download';
+        retryBtn.onclick = () => api('POST', '/api/downloads/control', {{ id: d.id, action: 'retry' }}).then(refresh);
+        actions.appendChild(retryBtn);
+      }}
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.className = 'dl-mini-btn';
+      cancelBtn.textContent = '✕';
+      cancelBtn.title = 'Cancel download';
+      cancelBtn.onclick = () => api('POST', '/api/downloads/control', {{ id: d.id, action: 'cancel' }}).then(refresh);
+      actions.appendChild(cancelBtn);
+    }} else if (d.canceled && d.url) {{
+      const retryBtn = document.createElement('button');
+      retryBtn.className = 'dl-mini-btn';
+      retryBtn.textContent = '↻';
+      retryBtn.title = 'Retry download';
+      retryBtn.onclick = () => api('POST', '/api/downloads/control', {{ id: d.id, action: 'retry' }}).then(refresh);
+      actions.appendChild(retryBtn);
+    }}
+
     const openBtn = document.createElement('button');
     openBtn.className = 'dl-mini-btn';
     openBtn.textContent = '📁';
     openBtn.title = 'Show in folder';
     openBtn.onclick = () => api('POST', '/api/downloads/open_folder', {{ path: d.full_path }});
-    top.append(name, openBtn);
+    actions.appendChild(openBtn);
+    top.append(name, actions);
 
     const meta = document.createElement('div');
     meta.className = 'dl-item-meta' + (d.complete ? ' done' : '');
     const sz = d.total_bytes > 0 && isActive
       ? `${{fmtDlBytes(d.received_bytes)}} / ${{fmtDlBytes(d.total_bytes)}}`
       : fmtDlBytes(d.received_bytes > 0 ? d.received_bytes : d.total_bytes);
-    const st = d.complete ? 'Done ✓' : (d.canceled ? 'Canceled' : (d.percent >= 0 ? `${{d.percent}}%` : 'Downloading...'));
+    let st;
+    if (d.complete) st = 'Done ✓';
+    else if (d.canceled) st = 'Canceled';
+    else if (d.paused) st = `Paused · ${{d.percent >= 0 ? d.percent + '%' : ''}}`;
+    else if (d.stalled) st = `Stalled · ${{d.percent >= 0 ? d.percent + '%' : ''}}`;
+    else {{
+      const spd = d.speed_bps > 0 ? ` · ${{fmtDlBytes(d.speed_bps)}}/s` : '';
+      st = (d.percent >= 0 ? `${{d.percent}}%` : 'Downloading...') + spd;
+    }}
     meta.textContent = `${{sz}} · ${{st}}`;
     card.append(top, meta);
 

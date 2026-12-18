@@ -50,6 +50,11 @@ pub struct DownloadEntry {
     pub complete: bool,
     pub canceled: bool,
     pub in_progress: bool,
+    pub paused: bool,
+    pub stalled: bool,
+    pub speed_bps: i64,
+    #[serde(skip)]
+    pub last_progress_ms: u64,
     #[serde(skip)]
     pub auto_close_tab_id: Option<u64>,
 }
@@ -84,6 +89,7 @@ pub enum UiCommand {
     SleepTab { id: u64 },
     ToggleGameMode,
     SweepIdleTabs,
+    DownloadControl { id: u32, action: String },
     DuplicateTab { id: u64 },
     CloseOtherTabs { id: u64 },
     ReorderTab { from_id: u64, to_id: u64 },
@@ -633,6 +639,18 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                     .spawn();
             }
             send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+        }
+
+        ("POST", "/api/downloads/control") => {
+            if let (Some(id), Some(action)) = (
+                json_body.get("id").and_then(|v| v.as_u64()).map(|v| v as u32),
+                json_body.get("action").and_then(|v| v.as_str()).map(|s| s.to_string()),
+            ) {
+                dispatch_ui(&state, UiCommand::DownloadControl { id, action });
+                send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+                return;
+            }
+            send_response(&mut stream, "400 Bad Request", r#"{"error":"missing id or action"}"#);
         }
 
         ("POST", "/api/downloads/open_folder") => {
