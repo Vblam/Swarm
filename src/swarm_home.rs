@@ -38,7 +38,7 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
     let s_base = search_base(&settings.search_engine);
 
     let html = format!(
-        r#"<!DOCTYPE html>
+        r##"<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -948,7 +948,7 @@ setInterval(() => {{
 </script>
 </body>
 </html>
-"#
+"##
     );
 
     html
