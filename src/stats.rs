@@ -19,12 +19,20 @@ pub fn ram_mb() -> u64 {
 }
 
 pub fn start_ram_monitor() {
-    std::thread::spawn(|| loop {
-        let mb = sample_swarm_ram_mb();
-        if mb > 0 {
-            RAM_MB.store(mb, Ordering::Relaxed);
+    std::thread::spawn(|| {
+        let mut ticks: u64 = 0;
+        loop {
+            let mb = sample_swarm_ram_mb();
+            if mb > 0 {
+                RAM_MB.store(mb, Ordering::Relaxed);
+                // Gentle safety valve: only if total RAM exceeds 520 MB, trim once every 90s
+                if mb > 520 && ticks > 0 && ticks % 30 == 0 {
+                    trim_swarm_working_sets();
+                }
+            }
+            ticks = ticks.wrapping_add(1);
+            std::thread::sleep(std::time::Duration::from_secs(3));
         }
-        std::thread::sleep(std::time::Duration::from_secs(3));
     });
 }
 

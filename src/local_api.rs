@@ -453,6 +453,12 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
         }
 
 
+        ("POST", "/api/ram/trim") => {
+            crate::stats::trim_swarm_working_sets();
+            let mb = crate::stats::ram_mb();
+            send_response(&mut stream, "200 OK", &format!(r#"{{"ok":true,"ram_mb":{mb}}}"#));
+        }
+
         ("POST", "/api/chrome/overlay") => {
             let extra = json_body
                 .get("extra_height")

@@ -329,7 +329,7 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
     <button class="btn" id="darkBtn" title="Force Dark Mode for this site (Ctrl+Shift+D)">🌙</button>
     <button class="btn" id="bmBtn" title="Bookmark current tab (Ctrl+D)">★</button>
     <button class="btn dl-btn" id="dlBtn" title="Downloads"><span id="dlLabel">↓</span><span class="dl-bar-track"><span class="dl-bar-fill" id="dlBarFill"></span></span></button>
-    <button class="btn hud-pill" id="ramPill" title="Live Swarm RAM (click for Control Center)">⚡ -- MB</button>
+    <button class="btn hud-pill" id="ramPill" title="Live Swarm RAM (click to trim memory)">⚡ -- MB</button>
     <button class="btn shield-on" id="shieldBtn" title="Toggle Swarm Shields (ads blocked this session)">🛡 ON</button>
     <button class="btn upd" id="updBtn" title="Update available">Update</button>
     <button class="btn" id="setBtn" title="Swarm Settings">⚙</button>
@@ -1035,7 +1035,16 @@ document.getElementById('addrInput').onfocus = function() {{
   this.select();
 }};
 
-document.getElementById('ramPill').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'home' }});
+document.getElementById('ramPill').onclick = async () => {{
+  const pill = document.getElementById('ramPill');
+  pill.style.borderColor = 'rgba(34,197,94,0.85)';
+  pill.style.color = '#86efac';
+  await api('POST', '/api/ram/trim');
+  setTimeout(() => {{
+    pill.style.borderColor = '';
+    pill.style.color = '';
+  }}, 700);
+}};
 
 document.querySelectorAll('.speed-chip').forEach(btn => {{
   btn.onclick = () => {{

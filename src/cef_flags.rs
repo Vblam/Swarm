@@ -11,7 +11,7 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
 
     // Tighter renderer cap & V8 heap to slash RAM while keeping GPU 100% fast
     let proc_limit = settings.renderer_process_limit.clamp(2, 4);
-    let js_heap = settings.js_heap_limit_mb.clamp(512, 1024);
+    let js_heap = settings.js_heap_limit_mb.clamp(256, 384);
 
     // Clean Windows D3D11 hardware GPU acceleration & video decode
     cmd.append_switch(Some(&CefString::from("ignore-gpu-blocklist")));
@@ -23,12 +23,12 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
         cmd.append_switch(Some(&CefString::from("enable-accelerated-video-decode")));
         cmd.append_switch_with_value(
             Some(&CefString::from("enable-features")),
-            Some(&CefString::from("D3D11VideoDecoder,PlatformHEVCDecoderSupport,HighEfficiencyModeAvailable")),
+            Some(&CefString::from("D3D11VideoDecoder,PlatformHEVCDecoderSupport,HighEfficiencyModeAvailable,MemoryPurgeInBackground,TrimOnMemoryPressure")),
         );
     } else {
         cmd.append_switch_with_value(
             Some(&CefString::from("enable-features")),
-            Some(&CefString::from("HighEfficiencyModeAvailable")),
+            Some(&CefString::from("HighEfficiencyModeAvailable,MemoryPurgeInBackground,TrimOnMemoryPressure")),
         );
     }
 
@@ -42,11 +42,11 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     cmd.append_switch_with_value(
         Some(&CefString::from("js-flags")),
         Some(&CefString::from(
-            format!("--max-old-space-size={js_heap}").as_str(),
+            format!("--max-old-space-size={js_heap} --max-semi-space-size=8").as_str(),
         )),
     );
     cmd.append_switch_with_value(Some(&CefString::from("disk-cache-size")), Some(&CefString::from("67108864")));
-    cmd.append_switch_with_value(Some(&CefString::from("media-cache-size")), Some(&CefString::from("33554432")));
+    cmd.append_switch_with_value(Some(&CefString::from("media-cache-size")), Some(&CefString::from("16777216")));
 
     // Strip unused Chromium background services & RAM-hoarding caches (BFCache, Prerender2)
     cmd.append_switch(Some(&CefString::from("disable-background-networking")));

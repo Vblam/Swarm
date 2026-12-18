@@ -355,6 +355,7 @@ mod imp {
         let _ = SetWindowRgn(chrome, 0, 1);
     }
 
+    #[allow(dead_code)]
     pub fn set_chrome_overlay_extra(extra: i32) {
         set_chrome_overlay_rect(extra, None);
     }
