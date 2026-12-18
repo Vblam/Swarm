@@ -26,6 +26,7 @@ pub struct BrowserSettings {
     pub theme: String,                // "juicer", "indigo", "crimson", "emerald", "amber", "oled"
     pub theme_migrated_juicer: bool,
     pub perf_v7_migrated: bool,
+    pub yt_auto_q_migrated_off: bool,
     pub search_engine: String,        // "duckduckgo", "google", "brave", "startpage"
     pub home_url: String,
     pub download_dir: String,
@@ -57,7 +58,7 @@ impl Default for BrowserSettings {
             enable_seventv: true,
             enable_unpacked_extensions: true,
             enable_sponsorblock: true,
-            youtube_auto_max_quality: true,
+            youtube_auto_max_quality: false,
             enable_twitch_adblock: true,
             force_dark_sites: Vec::new(),
             enable_twitch_autoclaim: true,
@@ -67,6 +68,7 @@ impl Default for BrowserSettings {
             theme: "juicer".to_string(),
             theme_migrated_juicer: true,
             perf_v7_migrated: true,
+            yt_auto_q_migrated_off: true,
             search_engine: "duckduckgo".to_string(),
             home_url: "swarm://newtab".to_string(),
             download_dir: dl_dir,
@@ -117,6 +119,11 @@ pub fn load_settings() -> BrowserSettings {
                     parsed.renderer_process_limit = 4;
                 }
                 parsed.perf_v7_migrated = true;
+                changed = true;
+            }
+            if !parsed.yt_auto_q_migrated_off {
+                parsed.youtube_auto_max_quality = false;
+                parsed.yt_auto_q_migrated_off = true;
                 changed = true;
             }
             if changed {
