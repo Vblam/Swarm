@@ -46,11 +46,6 @@
         opacity: 0;
         transition: opacity 220ms ease;
       }
-      .chat-line__message {
-        content-visibility: auto;
-        contain-intrinsic-size: 0 28px;
-        contain: layout style paint;
-      }
     `;
     parent.appendChild(style);
   }
@@ -79,8 +74,8 @@
       if (!name || !hostObj?.url) continue;
       const files = Array.isArray(hostObj.files) ? hostObj.files : [];
       const pick =
-        files.find(f => f.name === '1x.webp') ||
         files.find(f => f.name === '2x.webp') ||
+        files.find(f => f.name === '1x.webp') ||
         files.find(f => f.name && f.name.endsWith('.webp')) ||
         files.find(f => f.name && f.name.endsWith('.avif')) ||
         files[0];

@@ -9,27 +9,24 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
         _ => "d3d11",
     };
 
-    // Respect user limits cleanly (192..=1024 MB V8 heap, 2..=8 renderers)
+    // Smooth multi-process isolation & stutter-free V8 heap (no micro-GC freezes)
     let proc_limit = settings.renderer_process_limit.clamp(2, 8);
-    let js_heap = settings.js_heap_limit_mb.clamp(192, 1024);
+    let js_heap = settings.js_heap_limit_mb.clamp(384, 2048);
 
-    // Zero-copy D3D11 GPU rasterization & hardware video decode with tight GPU memory ceiling
+    // Full-speed native Windows D3D11 + DirectComposition MPO hardware GPU pipeline
+    // (No artificial VRAM cap, no 1-thread raster choke, full crisp anti-aliasing)
     cmd.append_switch(Some(&CefString::from("ignore-gpu-blocklist")));
     cmd.append_switch(Some(&CefString::from("enable-gpu-rasterization")));
     cmd.append_switch(Some(&CefString::from("enable-oop-rasterization")));
-    cmd.append_switch(Some(&CefString::from("enable-zero-copy")));
     cmd.append_switch(Some(&CefString::from("enable-accelerated-2d-canvas")));
-    cmd.append_switch(Some(&CefString::from("disable-software-rasterizer")));
+    cmd.append_switch(Some(&CefString::from("enable-smooth-scrolling")));
     cmd.append_switch_with_value(Some(&CefString::from("use-angle")), Some(&CefString::from(angle)));
-    cmd.append_switch_with_value(Some(&CefString::from("force-gpu-mem-available-mb")), Some(&CefString::from("256")));
-    cmd.append_switch_with_value(Some(&CefString::from("num-raster-threads")), Some(&CefString::from("1")));
-    cmd.append_switch_with_value(Some(&CefString::from("gpu-rasterization-msaa-sample-count")), Some(&CefString::from("0")));
 
     if settings.hardware_video_decode {
         cmd.append_switch(Some(&CefString::from("enable-accelerated-video-decode")));
         cmd.append_switch_with_value(
             Some(&CefString::from("enable-features")),
-            Some(&CefString::from("D3D11VideoDecoder,PlatformHEVCDecoderSupport,HighEfficiencyModeAvailable")),
+            Some(&CefString::from("D3D11VideoDecoder,PlatformHEVCDecoderSupport,DirectCompositionVideoOverlays,HighEfficiencyModeAvailable")),
         );
     } else {
         cmd.append_switch_with_value(
@@ -41,8 +38,7 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     // Fast HTTP/3 QUIC networking
     cmd.append_switch(Some(&CefString::from("enable-quic")));
 
-    // Process sharing + V8 young-gen tuning (4 MB semi-space scavenges short-lived Twitch chat objects
-    // before they promote into Old Space — cuts 60-120 MB with zero CPU spikes)
+    // Process sharing + silky V8 heap (16 MB semi-space eliminates GC frame hitches on Twitch/YouTube)
     cmd.append_switch(Some(&CefString::from("process-per-site")));
     cmd.append_switch(Some(&CefString::from("disable-site-isolation-trials")));
     cmd.append_switch_with_value(
@@ -52,18 +48,19 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     cmd.append_switch_with_value(
         Some(&CefString::from("js-flags")),
         Some(&CefString::from(
-            format!("--max-old-space-size={js_heap} --max-semi-space-size=4 --initial-old-space-size=48").as_str(),
+            format!("--max-old-space-size={js_heap} --max-semi-space-size=16").as_str(),
         )),
     );
-    // 64 MB disk cache + 16 MB media buffer (lean RAM while keeping 1080p60 smooth)
-    cmd.append_switch_with_value(Some(&CefString::from("disk-cache-size")), Some(&CefString::from("67108864")));
-    cmd.append_switch_with_value(Some(&CefString::from("media-cache-size")), Some(&CefString::from("16777216")));
 
-    // Kill noisy CEF disk log spam & debug stack-trace tables
+    // Generous SSD disk cache (256 MB) + media cache (64 MB) for instant page loads & zero re-buffering
+    cmd.append_switch_with_value(Some(&CefString::from("disk-cache-size")), Some(&CefString::from("268435456")));
+    cmd.append_switch_with_value(Some(&CefString::from("media-cache-size")), Some(&CefString::from("67108864")));
+
+    // Kill noisy CEF disk log spam & debug stack-trace overhead
     cmd.append_switch_with_value(Some(&CefString::from("log-severity")), Some(&CefString::from("error")));
     cmd.append_switch(Some(&CefString::from("disable-in-process-stack-traces")));
 
-    // Strip all unused Chromium telemetry, ML models, spare renderers & background bloat
+    // Strip ONLY genuinely unused Chromium background telemetry & ML bloat (zero smoothness impact)
     cmd.append_switch(Some(&CefString::from("disable-background-networking")));
     cmd.append_switch(Some(&CefString::from("disable-component-update")));
     cmd.append_switch(Some(&CefString::from("disable-default-apps")));
@@ -83,7 +80,7 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     cmd.append_switch_with_value(
         Some(&CefString::from("disable-features")),
         Some(&CefString::from(
-            "SpareRendererForSitePerProcess,OptimizationGuideOnDeviceModel,OptimizationTargetPrediction,SegmentationPlatform,HistoryEmbeddings,Translate,OptimizationGuideModelDownloading,OptimizationHints,MediaRouter,AutofillServerCommunication,InterestFeedContentSuggestions,PrivacySandboxSettings4,BackForwardCache,Prerender2,Spellcheck,LiveCaption,GlobalMediaControls,LensOverlay,TabSearch,ReadingList,ChromeWhatsNewUI,FedCm",
+            "SpareRendererForSitePerProcess,OptimizationGuideOnDeviceModel,OptimizationTargetPrediction,SegmentationPlatform,HistoryEmbeddings,Translate,OptimizationGuideModelDownloading,OptimizationHints,MediaRouter,AutofillServerCommunication,InterestFeedContentSuggestions,PrivacySandboxSettings4,Prerender2,Spellcheck,LiveCaption,GlobalMediaControls,LensOverlay,TabSearch,ReadingList,ChromeWhatsNewUI,FedCm",
         )),
     );
 
@@ -94,7 +91,6 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     }
 
     // Only load Chromium's extension subsystem if unpacked extensions actually exist on disk
-    // (Native 7TV injection still runs 100% either way!)
     let mut loaded_any_ext = false;
     if settings.enable_unpacked_extensions {
         let dirs = extensions::discover_unpacked_extensions();

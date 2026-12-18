@@ -25,6 +25,7 @@ pub struct BrowserSettings {
     pub compact_ui: bool,
     pub theme: String,                // "juicer", "indigo", "crimson", "emerald", "amber", "oled"
     pub theme_migrated_juicer: bool,
+    pub perf_v7_migrated: bool,
     pub search_engine: String,        // "duckduckgo", "google", "brave", "startpage"
     pub home_url: String,
     pub download_dir: String,
@@ -47,8 +48,8 @@ impl Default for BrowserSettings {
 
         Self {
             gpu_backend: "d3d11".to_string(),
-            renderer_process_limit: 2,
-            js_heap_limit_mb: 256,
+            renderer_process_limit: 4,
+            js_heap_limit_mb: 768,
             hardware_video_decode: true,
             tab_sleep_minutes: 5,
             enable_adblock: true,
@@ -65,6 +66,7 @@ impl Default for BrowserSettings {
             compact_ui: false,
             theme: "juicer".to_string(),
             theme_migrated_juicer: true,
+            perf_v7_migrated: true,
             search_engine: "duckduckgo".to_string(),
             home_url: "swarm://newtab".to_string(),
             download_dir: dl_dir,
@@ -101,9 +103,23 @@ pub fn load_settings() -> BrowserSettings {
     let path = settings_path();
     if let Ok(raw) = fs::read_to_string(&path) {
         if let Ok(mut parsed) = serde_json::from_str::<BrowserSettings>(&raw) {
+            let mut changed = false;
             if !parsed.theme_migrated_juicer {
                 parsed.theme = "juicer".to_string();
                 parsed.theme_migrated_juicer = true;
+                changed = true;
+            }
+            if !parsed.perf_v7_migrated {
+                if parsed.js_heap_limit_mb < 512 {
+                    parsed.js_heap_limit_mb = 768;
+                }
+                if parsed.renderer_process_limit < 4 {
+                    parsed.renderer_process_limit = 4;
+                }
+                parsed.perf_v7_migrated = true;
+                changed = true;
+            }
+            if changed {
                 let _ = save_settings(&parsed);
             }
             return parsed;
