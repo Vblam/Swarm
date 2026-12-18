@@ -41,7 +41,7 @@ mod imp {
         MoveWindow, RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowLongW,
         SetWindowPos, SetWindowsHookExW, ShowWindow, CW_USEDEFAULT, GWL_STYLE, HHOOK,
         HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE,
-        LR_LOADFROMFILE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+        LR_LOADFROMFILE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
         SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOW, WH_KEYBOARD,
         WM_DESTROY, WM_ERASEBKGND, WM_SETICON, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
         WS_VISIBLE,
@@ -285,7 +285,15 @@ mod imp {
         let active = ACTIVE_TAB_HWND.load(Ordering::SeqCst);
         if active != 0 {
             unsafe {
-                MoveWindow(active as HWND, 0, ch, w, (h - ch).max(1), 1);
+                SetWindowPos(
+                    active as HWND,
+                    std::ptr::null_mut(),
+                    0,
+                    ch,
+                    w,
+                    (h - ch).max(1),
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                );
             }
         }
         let chrome = CHROME_HWND.load(Ordering::SeqCst);

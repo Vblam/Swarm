@@ -949,6 +949,12 @@ wrap_resource_request_handler! {
                 || url.starts_with("chrome://")
                 || url.starts_with("devtools://")
                 || url.starts_with("http://127.0.0.1:")
+                || url.starts_with("https://static-cdn.jtvnw.net/")
+                || url.starts_with("https://cdn.7tv.app/")
+                || url.starts_with("https://i.ytimg.com/")
+                || url.starts_with("https://yt3.ggpht.com/")
+                || url.starts_with("https://fonts.gstatic.com/")
+                || url.starts_with("https://fonts.googleapis.com/")
                 || is_auth_host(&url)
             {
                 return ReturnValue::CONTINUE;
@@ -1900,7 +1906,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.7.0 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.7.1 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),

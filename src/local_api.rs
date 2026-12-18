@@ -248,6 +248,7 @@ fn send_png(stream: &mut TcpStream, bytes: &[u8]) {
 }
 
 fn handle_client(mut stream: TcpStream, state: SharedAppState) {
+    let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(3)));
     let Some((method, target, body)) = read_http_request(&mut stream) else {
         return;
