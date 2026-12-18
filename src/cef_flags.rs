@@ -9,18 +9,15 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
         _ => "d3d11",
     };
 
-    // Smooth multi-process isolation & stutter-free V8 heap (no micro-GC freezes)
-    let proc_limit = settings.renderer_process_limit.clamp(2, 8);
-    let js_heap = settings.js_heap_limit_mb.clamp(384, 2048);
+    // Stutter-free V8 heap (no micro-GC freezes)
+    let js_heap = settings.js_heap_limit_mb.clamp(512, 2048);
 
-    // Full-speed native Windows D3D11 + DirectComposition MPO hardware GPU pipeline
-    // (No artificial VRAM cap, no 1-thread raster choke, full crisp anti-aliasing)
+    // Full-speed native Windows D3D11 + DirectComposition hardware GPU pipeline
     cmd.append_switch(Some(&CefString::from("ignore-gpu-blocklist")));
     cmd.append_switch(Some(&CefString::from("enable-gpu-rasterization")));
     cmd.append_switch(Some(&CefString::from("enable-oop-rasterization")));
     cmd.append_switch(Some(&CefString::from("enable-accelerated-2d-canvas")));
     cmd.append_switch(Some(&CefString::from("enable-smooth-scrolling")));
-    cmd.append_switch(Some(&CefString::from("enable-gpu-memory-buffer-video-frames")));
     cmd.append_switch_with_value(Some(&CefString::from("use-angle")), Some(&CefString::from(angle)));
 
     if settings.hardware_video_decode {
@@ -39,13 +36,8 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     // Fast HTTP/3 QUIC networking
     cmd.append_switch(Some(&CefString::from("enable-quic")));
 
-    // Process sharing + silky V8 heap (16 MB semi-space eliminates GC frame hitches on Twitch/YouTube)
-    cmd.append_switch(Some(&CefString::from("process-per-site")));
-    cmd.append_switch(Some(&CefString::from("disable-site-isolation-trials")));
-    cmd.append_switch_with_value(
-        Some(&CefString::from("renderer-process-limit")),
-        Some(&CefString::from(proc_limit.to_string().as_str())),
-    );
+    // Default Chromium process isolation (separate main thread per heavy site so Twitch JS never stalls other tabs)
+    // + silky V8 young-gen semi-space (16 MB) to prevent GC frame hitches
     cmd.append_switch_with_value(
         Some(&CefString::from("js-flags")),
         Some(&CefString::from(
@@ -61,7 +53,7 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     cmd.append_switch_with_value(Some(&CefString::from("log-severity")), Some(&CefString::from("error")));
     cmd.append_switch(Some(&CefString::from("disable-in-process-stack-traces")));
 
-    // Strip ONLY genuinely unused Chromium background telemetry & ML bloat (zero smoothness impact)
+    // Strip genuinely unused Chromium background telemetry & ML bloat (keeps SpareRendererForSitePerProcess, Prerender2 & BackForwardCache ON)
     cmd.append_switch(Some(&CefString::from("disable-background-networking")));
     cmd.append_switch(Some(&CefString::from("disable-component-update")));
     cmd.append_switch(Some(&CefString::from("disable-default-apps")));
@@ -81,7 +73,7 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     cmd.append_switch_with_value(
         Some(&CefString::from("disable-features")),
         Some(&CefString::from(
-            "SpareRendererForSitePerProcess,OptimizationGuideOnDeviceModel,OptimizationTargetPrediction,SegmentationPlatform,HistoryEmbeddings,Translate,OptimizationGuideModelDownloading,OptimizationHints,MediaRouter,AutofillServerCommunication,InterestFeedContentSuggestions,PrivacySandboxSettings4,Prerender2,Spellcheck,LiveCaption,GlobalMediaControls,LensOverlay,TabSearch,ReadingList,ChromeWhatsNewUI,FedCm",
+            "OptimizationGuideOnDeviceModel,OptimizationTargetPrediction,SegmentationPlatform,HistoryEmbeddings,Translate,OptimizationGuideModelDownloading,OptimizationHints,MediaRouter,AutofillServerCommunication,InterestFeedContentSuggestions,PrivacySandboxSettings4,Spellcheck,LiveCaption,GlobalMediaControls,LensOverlay,TabSearch,ReadingList,ChromeWhatsNewUI,FedCm",
         )),
     );
 
