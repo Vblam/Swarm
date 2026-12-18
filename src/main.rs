@@ -258,6 +258,7 @@ fn spawn_sleeping_tab_on_ui(rt: &SharedRuntime, url: String, title: String) {
         speed: 1.0,
         pinned: false,
         sleeping: true,
+        zoom_pct: 100,
         last_active: now_epoch_secs(),
         hwnd: None,
     });
@@ -406,6 +407,7 @@ fn spawn_tab_on_ui(rt: &SharedRuntime, url_opt: Option<String>, activate: bool) 
             speed: 1.0,
             pinned: false,
             sleeping: false,
+            zoom_pct: 100,
             last_active: now_epoch_secs(),
             hwnd: None,
         });
@@ -661,7 +663,15 @@ wrap_task! {
                     if let Some(b) = active_browser(&self.rt) {
                         if let Some(host) = b.host() {
                             let cur = host.zoom_level();
-                            host.set_zoom_level((cur + *delta).clamp(-3.0, 5.0));
+                            let next = (cur + *delta).clamp(-3.0, 5.0);
+                            host.set_zoom_level(next);
+                            let pct = (1.2_f64.powf(next) * 100.0).round().clamp(25.0, 300.0) as u32;
+                            if let Ok(mut st) = self.rt.app_state.lock() {
+                                let aid = st.active_tab_id;
+                                if let Some(t) = st.tabs.iter_mut().find(|t| t.id == aid) {
+                                    t.zoom_pct = pct;
+                                }
+                            }
                         }
                     }
                 }
@@ -669,6 +679,12 @@ wrap_task! {
                     if let Some(b) = active_browser(&self.rt) {
                         if let Some(host) = b.host() {
                             host.set_zoom_level(0.0);
+                            if let Ok(mut st) = self.rt.app_state.lock() {
+                                let aid = st.active_tab_id;
+                                if let Some(t) = st.tabs.iter_mut().find(|t| t.id == aid) {
+                                    t.zoom_pct = 100;
+                                }
+                            }
                         }
                     }
                 }
@@ -862,6 +878,37 @@ wrap_task! {
                 UiCommand::SweepIdleTabs => {
                     sweep_idle_tabs_on_ui(&self.rt, false);
                 }
+                UiCommand::ReloadTab { id } => {
+                    let b_opt = self.rt.registry.lock().ok().and_then(|r| r.tabs.get(id).cloned());
+                    if let Some(b) = b_opt {
+                        b.reload();
+                    } else {
+                        wake_tab_on_ui(&self.rt, *id);
+                    }
+                }
+                UiCommand::MuteOtherTabs { keep_id } => {
+                    let list: Vec<(u64, Browser)> = self
+                        .rt
+                        .registry
+                        .lock()
+                        .ok()
+                        .map(|r| r.tabs.iter().filter(|(&tid, _)| tid != *keep_id).map(|(&k, v)| (k, v.clone())).collect())
+                        .unwrap_or_default();
+                    let mut muted_ids = Vec::new();
+                    for (tid, b) in list {
+                        if let Some(host) = b.host() {
+                            host.set_audio_muted(1);
+                            muted_ids.push(tid);
+                        }
+                    }
+                    if let Ok(mut st) = self.rt.app_state.lock() {
+                        for t in &mut st.tabs {
+                            if muted_ids.contains(&t.id) {
+                                t.muted = true;
+                            }
+                        }
+                    }
+                }
                 UiCommand::DownloadControl { id, action } => {
                     let dl_id = *id;
                     let act = action.as_str();
@@ -902,6 +949,7 @@ wrap_task! {
                                     d.stalled = false;
                                     d.speed_bps = 0;
                                 }
+                                local_api::save_downloads_history(&st.downloads);
                             }
                         }
                         "retry" => {
@@ -1168,6 +1216,7 @@ wrap_download_handler! {
                     if st.downloads.len() > 50 {
                         st.downloads.truncate(50);
                     }
+                    local_api::save_downloads_history(&st.downloads);
                 }
             }
 
@@ -1254,6 +1303,9 @@ wrap_download_handler! {
                         entry.speed_bps = 0;
                         close_tid = entry.auto_close_tab_id.take();
                     }
+                }
+                if is_done || canceled {
+                    local_api::save_downloads_history(&st.downloads);
                 }
                 if let Some(tid) = close_tid {
                     if st.tabs.len() > 1 {
@@ -2032,7 +2084,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.7.7 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.8.0 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),

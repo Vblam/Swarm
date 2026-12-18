@@ -10,7 +10,7 @@ use crate::updater::{
     CURRENT_VERSION,
 };
 use crate::win_host;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -32,13 +32,15 @@ pub struct TabSummary {
     pub speed: f64,
     pub pinned: bool,
     pub sleeping: bool,
+    pub zoom_pct: u32,
     #[serde(skip)]
     pub last_active: u64,
     #[serde(skip)]
     pub hwnd: Option<isize>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DownloadEntry {
     pub id: u32,
     pub filename: String,
@@ -57,6 +59,54 @@ pub struct DownloadEntry {
     pub last_progress_ms: u64,
     #[serde(skip)]
     pub auto_close_tab_id: Option<u64>,
+}
+
+impl Default for DownloadEntry {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            filename: String::new(),
+            full_path: String::new(),
+            url: String::new(),
+            received_bytes: 0,
+            total_bytes: 0,
+            percent: 0,
+            complete: false,
+            canceled: false,
+            in_progress: false,
+            paused: false,
+            stalled: false,
+            speed_bps: 0,
+            last_progress_ms: 0,
+            auto_close_tab_id: None,
+        }
+    }
+}
+
+pub fn load_downloads_history() -> Vec<DownloadEntry> {
+    let p = crate::settings::data_dir().join("downloads_history.json");
+    let Ok(raw) = std::fs::read_to_string(&p) else {
+        return Vec::new();
+    };
+    let mut items: Vec<DownloadEntry> = serde_json::from_str(&raw).unwrap_or_default();
+    for d in &mut items {
+        if d.in_progress && !d.complete && !d.canceled {
+            d.in_progress = false;
+            d.canceled = true;
+            d.paused = false;
+            d.stalled = false;
+            d.speed_bps = 0;
+        }
+    }
+    items.truncate(50);
+    items
+}
+
+pub fn save_downloads_history(items: &[DownloadEntry]) {
+    let p = crate::settings::data_dir().join("downloads_history.json");
+    if let Ok(json) = serde_json::to_string(items) {
+        let _ = std::fs::write(p, json);
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -90,6 +140,8 @@ pub enum UiCommand {
     ToggleGameMode,
     SweepIdleTabs,
     DownloadControl { id: u32, action: String },
+    ReloadTab { id: u64 },
+    MuteOtherTabs { keep_id: u64 },
     DuplicateTab { id: u64 },
     CloseOtherTabs { id: u64 },
     ReorderTab { from_id: u64, to_id: u64 },
@@ -352,6 +404,12 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                     .find(|t| t.id == st.active_tab_id)
                     .map(|t| t.speed)
                     .unwrap_or(1.0);
+                let active_zoom = st
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == st.active_tab_id)
+                    .map(|t| t.zoom_pct)
+                    .unwrap_or(100);
                 let payload = serde_json::json!({
                     "active_id": st.active_tab_id,
                     "tabs": st.tabs,
@@ -366,6 +424,7 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                     "active_dark": active_dark,
                     "active_volume": active_volume,
                     "active_speed": active_speed,
+                    "active_zoom": active_zoom,
                     "ads_blocked": crate::stats::ads_blocked(),
                     "ram_mb": crate::stats::ram_mb(),
                     "game_mode": st.game_mode,
@@ -464,6 +523,8 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 "shields" => dispatch_ui(&state, UiCommand::NewTab { url: Some(format!("{home_url}#shields")), activate: true }),
                 "downloads" => dispatch_ui(&state, UiCommand::NewTab { url: Some(format!("{home_url}#downloads")), activate: true }),
                 "pip" => dispatch_ui(&state, UiCommand::TogglePiP),
+                "zoom_reset" => dispatch_ui(&state, UiCommand::ZoomReset),
+                "reopen_closed" => dispatch_ui(&state, UiCommand::ReopenClosedTab),
                 _ => {}
             }
             send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
@@ -637,6 +698,50 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 let _ = std::process::Command::new("cmd")
                     .args(["/C", "start", "", "ms-settings:defaultapps"])
                     .spawn();
+            }
+            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+        }
+
+        ("POST", "/api/tabs/reload") => {
+            if let Some(id) = json_body.get("id").and_then(|v| v.as_u64()) {
+                dispatch_ui(&state, UiCommand::ReloadTab { id });
+                send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+                return;
+            }
+            send_response(&mut stream, "400 Bad Request", r#"{"error":"missing id"}"#);
+        }
+
+        ("POST", "/api/tabs/mute_others") => {
+            if let Some(keep_id) = json_body.get("id").and_then(|v| v.as_u64()) {
+                dispatch_ui(&state, UiCommand::MuteOtherTabs { keep_id });
+                send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+                return;
+            }
+            send_response(&mut stream, "400 Bad Request", r#"{"error":"missing id"}"#);
+        }
+
+        ("POST", "/api/downloads/clear") => {
+            if let Ok(mut st) = state.lock() {
+                st.downloads.retain(|d| d.in_progress && !d.complete && !d.canceled);
+                save_downloads_history(&st.downloads);
+            }
+            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+        }
+
+        ("POST", "/api/downloads/open_file") => {
+            let req_path = json_body
+                .get("path")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            #[cfg(target_os = "windows")]
+            {
+                if let Some(fp) = req_path {
+                    let norm = fp.replace('/', "\\");
+                    let _ = std::process::Command::new("explorer")
+                        .arg(norm)
+                        .spawn();
+                }
             }
             send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
         }
@@ -1025,7 +1130,7 @@ pub fn create_shared_state(
         bookmarks: load_bookmarks(),
         tiles: load_tiles(),
         history: HistoryStore::load(),
-        downloads: Vec::new(),
+        downloads: load_downloads_history(),
         closed_tabs: Vec::new(),
         update_info: None,
         update_status: format!("Current version: v{CURRENT_VERSION}"),

@@ -80,6 +80,19 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
 .tab.sleeping:hover {{
   opacity: 0.88;
 }}
+.addr-mini-btn {{
+  border: none; background: transparent; color: var(--muted); cursor: pointer;
+  font-size: 11.5px; padding: 2px 6px; border-radius: 6px; flex-shrink: 0;
+}}
+.addr-mini-btn:hover {{ background: rgba(145,70,255,0.22); color: #fff; }}
+.zoom-pill {{
+  display: none; border: 1px solid rgba(145,70,255,0.45); background: rgba(145,70,255,0.16);
+  color: #d8b4fe; cursor: pointer; font-size: 10.5px; font-weight: 700;
+  padding: 1px 6px; border-radius: 999px; flex-shrink: 0; margin-right: 4px;
+}}
+.zoom-pill.show {{ display: inline-flex; align-items: center; }}
+.dl-item-name.clickable {{ cursor: pointer; }}
+.dl-item-name.clickable:hover {{ text-decoration: underline; color: #c4b5fd; }}
 .btn.gm-on {{
   border-color: rgba(34,197,94,0.85);
   color: #86efac;
@@ -332,8 +345,10 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
     <button class="btn" id="fwdBtn" title="Forward (Alt+Right)">→</button>
     <button class="btn" id="reloadBtn" title="Reload (Ctrl+R)">↻</button>
     <button class="btn" id="homeBtn" title="Swarm Juicer Home (xqcL)"><img class="home-avatar" src="http://127.0.0.1:{port}/assets/logo.png?token={token}" alt="xQc"></button>
-    <form class="addr-form" id="addrForm">
-      <input class="addr-input" id="addrInput" type="text" placeholder="Search the web, chat... or enter a URL" autocomplete="off" spellcheck="false">
+    <form class="addr-form" id="addrForm" style="display:flex;align-items:center;">
+      <input class="addr-input" id="addrInput" type="text" placeholder="Search the web, chat... or enter a URL" autocomplete="off" spellcheck="false" style="flex:1;min-width:0;">
+      <button class="zoom-pill" id="zoomPill" type="button" title="Reset zoom to 100% (Ctrl+0)">100%</button>
+      <button class="addr-mini-btn" id="copyUrlBtn" type="button" title="Copy clean URL (strips tracking params)">📋</button>
     </form>
     <button class="btn" id="pipBtn" title="Picture-in-Picture (Alt+P)">⧉</button>
     <button class="btn" id="volBtn" title="Volume Booster (0-300%)">🔊</button>
@@ -381,7 +396,10 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
       <div class="dl-pop-list" id="dlPopList"></div>
       <div class="dl-pop-foot">
         <button class="dl-mini-btn" id="dlPopFolder">Open folder</button>
-        <button class="dl-mini-btn" id="dlPopAll">All downloads →</button>
+        <div style="display:flex;gap:4px;">
+          <button class="dl-mini-btn" id="dlPopClear" title="Clear finished downloads">Clear</button>
+          <button class="dl-mini-btn" id="dlPopAll">All downloads →</button>
+        </div>
       </div>
     </div>
     <div class="cmd-pop" id="cmdPop">
@@ -389,10 +407,14 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
       <div class="cmd-list" id="cmdList"></div>
     </div>
     <div class="tab-menu" id="tabMenu">
+      <button id="tmReload">↻ Reload Tab</button>
+      <button id="tmCopyUrl">📋 Copy Clean URL</button>
       <button id="tmPin">📌 Pin / Unpin Tab</button>
       <button id="tmDup">⧉ Duplicate Tab</button>
       <button id="tmMute">🔇 Mute / Unmute</button>
+      <button id="tmMuteOthers">🔕 Mute Other Tabs</button>
       <button id="tmSleep">💤 Sleep Tab (0 MB)</button>
+      <button id="tmReopen">↩ Reopen Closed Tab</button>
       <button id="tmCloseOthers">✕ Close Other Tabs</button>
       <button id="tmClose">× Close Tab</button>
     </div>
@@ -610,6 +632,13 @@ function renderTabs(data) {{
   shieldBtn.textContent = on ? (blocked > 0 ? `🛡 ${{blocked}}` : '🛡 ON') : '🛡 OFF';
   shieldBtn.className = 'btn ' + (on ? 'shield-on' : 'shield-off');
 
+  const zoomPill = document.getElementById('zoomPill');
+  if (zoomPill) {{
+    const z = data.active_zoom || 100;
+    zoomPill.textContent = `${{z}}%`;
+    zoomPill.classList.toggle('show', z !== 100);
+  }}
+
   const gmBtn = document.getElementById('gameModeBtn');
   if (gmBtn) {{
     const gmOn = !!data.game_mode;
@@ -759,9 +788,12 @@ function renderDlPop(items) {{
     const top = document.createElement('div');
     top.className = 'dl-item-top';
     const name = document.createElement('div');
-    name.className = 'dl-item-name';
+    name.className = 'dl-item-name' + (d.complete ? ' clickable' : '');
     name.textContent = d.filename || d.url;
-    name.title = d.filename || d.url;
+    name.title = d.complete ? 'Click to open file: ' + (d.filename || d.url) : (d.filename || d.url);
+    if (d.complete && d.full_path) {{
+      name.onclick = () => api('POST', '/api/downloads/open_file', {{ path: d.full_path }});
+    }}
     const actions = document.createElement('div');
     actions.style.cssText = 'display:flex;gap:4px;flex-shrink:0;';
     if (isActive) {{
@@ -866,6 +898,7 @@ document.getElementById('dlPop').onmouseenter = () => {{ dlPopHovered = true; }}
 document.getElementById('dlPop').onmouseleave = () => {{ dlPopHovered = false; }};
 document.getElementById('dlPopClose').onclick = () => closeDlPop();
 document.getElementById('dlPopFolder').onclick = () => api('POST', '/api/downloads/open_folder', {{}});
+document.getElementById('dlPopClear').onclick = () => api('POST', '/api/downloads/clear', {{}}).then(refresh);
 document.getElementById('dlPopAll').onclick = () => {{ closeDlPop(); api('POST', '/api/tabs/nav', {{ action: 'downloads' }}); }};
 
 document.getElementById('dlBtn').onclick = () => {{
@@ -1130,12 +1163,54 @@ function openTabMenu(tab, x, y) {{
   document.getElementById('tmMute').textContent = tab.muted ? '🔊 Unmute Tab' : '🔇 Mute Tab';
   const sleepBtn = document.getElementById('tmSleep');
   sleepBtn.style.display = (tab.id === activeTabId || tab.sleeping) ? 'none' : 'block';
-  menu.style.left = `${{Math.min(window.innerWidth - 186, Math.max(8, x))}}px`;
+  menu.style.left = `${{Math.min(window.innerWidth - 196, Math.max(8, x))}}px`;
   menu.style.top = '34px';
   menu.classList.add('show');
-  setOverlay(128);
+  setOverlay(240, menu);
 }}
 
+function cleanTrackingUrl(raw) {{
+  try {{
+    const u = new URL(raw);
+    const drop = ['fbclid', 'gclid', 'dclid', 'msclkid', 'mc_eid', 'ref_src', 'ref_url', 'igshid', 'si'];
+    for (const k of [...u.searchParams.keys()]) {{
+      if (k.toLowerCase().startsWith('utm_') || drop.includes(k.toLowerCase())) {{
+        u.searchParams.delete(k);
+      }}
+    }}
+    return u.toString();
+  }} catch (_) {{
+    return raw;
+  }}
+}}
+
+async function copyCleanUrl(raw, flashBtn) {{
+  if (!raw || raw.startsWith('swarm://')) return;
+  const cleaned = cleanTrackingUrl(raw);
+  try {{
+    await navigator.clipboard.writeText(cleaned);
+    if (flashBtn) {{
+      const prev = flashBtn.textContent;
+      flashBtn.textContent = '✓';
+      flashBtn.style.color = '#86efac';
+      setTimeout(() => {{
+        flashBtn.textContent = prev;
+        flashBtn.style.color = '';
+      }}, 900);
+    }}
+  }} catch (_) {{}}
+}}
+
+document.getElementById('zoomPill').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'zoom_reset' }}).then(refresh);
+document.getElementById('copyUrlBtn').onclick = () => {{
+  const active = latestTabsCache.find(t => t.id === activeTabId);
+  if (active) copyCleanUrl(displayUrl(active.url), document.getElementById('copyUrlBtn'));
+}};
+
+document.getElementById('tmReload').onclick = () => {{ if (tabMenuTarget) api('POST', '/api/tabs/reload', {{ id: tabMenuTarget.id }}); closeOverlays(); }};
+document.getElementById('tmCopyUrl').onclick = () => {{ if (tabMenuTarget) copyCleanUrl(displayUrl(tabMenuTarget.url)); closeOverlays(); }};
+document.getElementById('tmMuteOthers').onclick = () => {{ if (tabMenuTarget) api('POST', '/api/tabs/mute_others', {{ id: tabMenuTarget.id }}).then(refresh); closeOverlays(); }};
+document.getElementById('tmReopen').onclick = () => {{ api('POST', '/api/tabs/nav', {{ action: 'reopen_closed' }}).then(refresh); closeOverlays(); }};
 document.getElementById('tmPin').onclick = () => {{ if (tabMenuTarget) api('POST', '/api/tabs/pin', {{ id: tabMenuTarget.id }}).then(refresh); closeOverlays(); }};
 document.getElementById('tmDup').onclick = () => {{ if (tabMenuTarget) api('POST', '/api/tabs/duplicate', {{ id: tabMenuTarget.id }}).then(refresh); closeOverlays(); }};
 document.getElementById('tmMute').onclick = () => {{ if (tabMenuTarget) api('POST', '/api/tabs/mute', {{ id: tabMenuTarget.id }}).then(refresh); closeOverlays(); }};
