@@ -130,9 +130,12 @@
         return NodeFilter.FILTER_ACCEPT;
       }
     });
-    const nodes = [];
-    while (walker.nextNode()) nodes.push(walker.currentNode);
-    for (const n of nodes) replaceTextNode(n);
+    let cur = walker.nextNode();
+    while (cur) {
+      const next = walker.nextNode();
+      replaceTextNode(cur);
+      cur = next;
+    }
   }
 
   function sweepExistingChat() {
@@ -215,19 +218,40 @@
     });
 
     let observedTarget = null;
+    const pendingNodes = new Set();
+    let flushScheduled = false;
+
+    function flushPending() {
+      flushScheduled = false;
+      if (emoteMap.size === 0) {
+        pendingNodes.clear();
+        return;
+      }
+      for (const added of pendingNodes) {
+        if (!added.isConnected) continue;
+        if (added.matches && added.matches(CHAT_SELECTORS)) {
+          processElement(added);
+        } else if (added.querySelectorAll) {
+          added.querySelectorAll(CHAT_SELECTORS).forEach(processElement);
+        }
+      }
+      pendingNodes.clear();
+    }
+
     const obs = new MutationObserver(mutations => {
       if (emoteMap.size === 0) return;
       for (const m of mutations) {
         for (const added of m.addedNodes) {
-          if (added.nodeType !== 1) continue;
-          if (added.matches && added.matches(CHAT_SELECTORS)) processElement(added);
-          else if (added.querySelectorAll) {
-            added.querySelectorAll(CHAT_SELECTORS).forEach(processElement);
-          }
+          if (added.nodeType === 1) pendingNodes.add(added);
         }
+      }
+      if (pendingNodes.size > 0 && !flushScheduled) {
+        flushScheduled = true;
+        requestAnimationFrame(flushPending);
       }
     });
     function attachChatObserver() {
+      if (observedTarget && observedTarget.isConnected) return;
       const chatRoot =
         document.querySelector('.chat-scrollable-area__message-container') ||
         document.querySelector('[role="log"]') ||

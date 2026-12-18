@@ -100,37 +100,45 @@ fn map_resource_type(rt: cef::ResourceType) -> &'static str {
     }
 }
 
+#[inline]
+fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    if n.is_empty() || n.len() > h.len() {
+        return false;
+    }
+    h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+}
+
 fn is_known_ad_url(url: &str) -> bool {
-    let lower = url.to_lowercase();
-    lower.contains("youtube.com/api/stats/ads")
-        || lower.contains("youtube.com/pagead/")
-        || lower.contains("youtube.com/ptracking")
-        || lower.contains("doubleclick.net")
-        || lower.contains("googlesyndication.com")
-        || lower.contains("googleadservices.com")
-        || lower.contains("adservice.google.com")
-        || lower.contains("youtube.com/get_midroll_info")
+    contains_ascii_ci(url, "youtube.com/api/stats/ads")
+        || contains_ascii_ci(url, "youtube.com/pagead/")
+        || contains_ascii_ci(url, "youtube.com/ptracking")
+        || contains_ascii_ci(url, "doubleclick.net")
+        || contains_ascii_ci(url, "googlesyndication.com")
+        || contains_ascii_ci(url, "googleadservices.com")
+        || contains_ascii_ci(url, "adservice.google.com")
+        || contains_ascii_ci(url, "youtube.com/get_midroll_info")
 }
 
 fn is_auth_host(url: &str) -> bool {
-    let lower = url.to_lowercase();
-    lower.contains("accounts.google.com")
-        || lower.contains("appleid.apple.com")
-        || lower.contains("login.live.com")
-        || lower.contains("x.com/i/flow")
-        || lower.contains("x.com/login")
-        || lower.contains("x.com/i/api")
-        || lower.contains("twitter.com/i/flow")
-        || lower.contains("twitter.com/login")
-        || lower.contains("api.x.com")
-        || lower.contains("api.twitter.com")
-        || lower.contains("twimg.com")
-        || lower.contains("arkoselabs.com")
-        || lower.contains("funcaptcha.com")
-        || lower.contains("challenges.cloudflare.com")
-        || lower.contains("hcaptcha.com")
-        || lower.contains("recaptcha.net")
-        || lower.contains("gstatic.com/recaptcha")
+    contains_ascii_ci(url, "accounts.google.com")
+        || contains_ascii_ci(url, "appleid.apple.com")
+        || contains_ascii_ci(url, "login.live.com")
+        || contains_ascii_ci(url, "x.com/i/flow")
+        || contains_ascii_ci(url, "x.com/login")
+        || contains_ascii_ci(url, "x.com/i/api")
+        || contains_ascii_ci(url, "twitter.com/i/flow")
+        || contains_ascii_ci(url, "twitter.com/login")
+        || contains_ascii_ci(url, "api.x.com")
+        || contains_ascii_ci(url, "api.twitter.com")
+        || contains_ascii_ci(url, "twimg.com")
+        || contains_ascii_ci(url, "arkoselabs.com")
+        || contains_ascii_ci(url, "funcaptcha.com")
+        || contains_ascii_ci(url, "challenges.cloudflare.com")
+        || contains_ascii_ci(url, "hcaptcha.com")
+        || contains_ascii_ci(url, "recaptcha.net")
+        || contains_ascii_ci(url, "gstatic.com/recaptcha")
 }
 
 fn persist_session(state: &SharedAppState) {
@@ -1906,7 +1914,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.7.1 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.7.2 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),

@@ -80,7 +80,12 @@ impl AdblockEngine {
         self.whitelist
             .borrow()
             .iter()
-            .any(|d| host == *d || host.ends_with(&format!(".{d}")))
+            .any(|d| {
+                host == *d
+                    || (host.len() > d.len()
+                        && host.ends_with(d.as_str())
+                        && host.as_bytes()[host.len() - d.len() - 1] == b'.')
+            })
     }
 
     /// Toggles Shields for a host. Returns true if Shields are now UP for this host,

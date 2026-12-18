@@ -137,15 +137,19 @@ struct StateResponse<'a> {
 pub fn start_local_api(state: SharedAppState) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind local Swarm API");
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
-    if let Ok(mut st) = state.lock() {
+    let expected_token: Arc<str> = if let Ok(mut st) = state.lock() {
         st.port = port;
-    }
+        Arc::from(st.token.as_str())
+    } else {
+        Arc::from("")
+    };
 
     thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { continue };
             let st = state.clone();
-            thread::spawn(move || handle_client(stream, st));
+            let tok = expected_token.clone();
+            thread::spawn(move || handle_client(stream, st, tok));
         }
     });
 
@@ -206,7 +210,9 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, String)>
                         header_end = Some(pos + 4);
                         let headers_str = String::from_utf8_lossy(&buf[..pos]);
                         for line in headers_str.lines() {
-                            if line.to_ascii_lowercase().starts_with("content-length:") {
+                            if line.len() >= 15
+                                && line.as_bytes()[..15].eq_ignore_ascii_case(b"content-length:")
+                            {
                                 content_len = line[15..].trim().parse::<usize>().unwrap_or(0);
                             }
                         }
@@ -247,7 +253,7 @@ fn send_png(stream: &mut TcpStream, bytes: &[u8]) {
     let _ = stream.flush();
 }
 
-fn handle_client(mut stream: TcpStream, state: SharedAppState) {
+fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: Arc<str>) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(3)));
     let Some((method, target, body)) = read_http_request(&mut stream) else {
@@ -260,12 +266,7 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState) {
     }
 
     let (path, req_token) = parse_query_token(&target);
-    let expected_token = state
-        .lock()
-        .map(|s| s.token.clone())
-        .unwrap_or_default();
-
-    if req_token.as_deref() != Some(expected_token.as_str()) {
+    if req_token.as_deref() != Some(&*expected_token) {
         send_response(&mut stream, "403 Forbidden", r#"{"error":"invalid token"}"#);
         return;
     }
