@@ -11,7 +11,7 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
 
     // Tighter renderer cap & V8 heap to slash RAM while keeping GPU 100% fast
     let proc_limit = settings.renderer_process_limit.clamp(2, 4);
-    let js_heap = settings.js_heap_limit_mb.clamp(256, 512);
+    let js_heap = settings.js_heap_limit_mb.clamp(512, 1024);
 
     // Clean Windows D3D11 hardware GPU acceleration & video decode
     cmd.append_switch(Some(&CefString::from("ignore-gpu-blocklist")));
@@ -42,7 +42,7 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     cmd.append_switch_with_value(
         Some(&CefString::from("js-flags")),
         Some(&CefString::from(
-            format!("--max-old-space-size={js_heap} --optimize-for-size").as_str(),
+            format!("--max-old-space-size={js_heap}").as_str(),
         )),
     );
     cmd.append_switch_with_value(Some(&CefString::from("disk-cache-size")), Some(&CefString::from("67108864")));
