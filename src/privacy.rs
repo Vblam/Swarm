@@ -887,17 +887,3 @@ pub const VIDEO_KEYS_SCRIPT: &str = r#"(() => {
   }, true);
 })();"#;
 
-pub const TWITCH_RAM_SAVER_SCRIPT: &str = r#"(() => {
-  if (window.__swarmTwitchTrimHooked) return;
-  window.__swarmTwitchTrimHooked = true;
-  setInterval(() => {
-    try {
-      const box = document.querySelector('.chat-scrollable-area__message-container, [role="log"]');
-      if (!box) return;
-      const maxMsgs = 55;
-      while (box.children.length > maxMsgs) {
-        box.removeChild(box.firstElementChild);
-      }
-    } catch (_) {}
-  }, 4000);
-})();"#;

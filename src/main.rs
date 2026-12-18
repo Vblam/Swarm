@@ -1172,11 +1172,6 @@ wrap_load_handler! {
                 let q_url = CefString::from("swarm://yt_auto_quality.js");
                 frame.execute_java_script(Some(&q_cs), Some(&q_url), 0);
             }
-            if url.contains("twitch.tv") {
-                let tr_cs = CefString::from(privacy::TWITCH_RAM_SAVER_SCRIPT);
-                let tr_url = CefString::from("swarm://twitch_ram_saver.js");
-                frame.execute_java_script(Some(&tr_cs), Some(&tr_url), 0);
-            }
             if settings.enable_adblock && settings.enable_twitch_adblock && url.contains("twitch.tv") {
                 let is_wl = self
                     .rt
@@ -1702,7 +1697,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.5.7 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.5.8 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),
