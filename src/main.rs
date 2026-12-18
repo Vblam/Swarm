@@ -248,7 +248,7 @@ fn spawn_sleeping_tab_on_ui(rt: &SharedRuntime, url: String, title: String) {
 }
 
 fn wake_tab_on_ui(rt: &SharedRuntime, id: u64) {
-    let parent_hwnd = win_host::main_hwnd();
+    let parent_hwnd = rt.registry.lock().ok().map(|r| r.parent_hwnd).unwrap_or(0);
     if parent_hwnd == 0 {
         return;
     }
@@ -1900,7 +1900,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.6.0 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.6.1 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),
