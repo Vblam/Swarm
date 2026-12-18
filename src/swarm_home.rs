@@ -70,6 +70,78 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
   .ct-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 10px 0 12px; }}
   .ct-swatch {{ display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); font-size: 12px; }}
   .ct-swatch input[type="color"] {{ width: 32px; height: 24px; border: none; background: transparent; cursor: pointer; padding: 0; }}
+  .ct-studio-split {{
+    display: grid; grid-template-columns: minmax(280px, 1.15fr) minmax(260px, 0.95fr);
+    gap: 16px; align-items: start;
+  }}
+  @media (max-width: 820px) {{
+    .ct-studio-split {{ grid-template-columns: 1fr; }}
+  }}
+  .ct-preview-wrap {{
+    position: sticky; top: 14px;
+    border-radius: 14px; overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.12);
+    box-shadow: 0 14px 36px rgba(0,0,0,0.55);
+    background: #07060d;
+  }}
+  .ct-prev-label {{
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 10px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em;
+    text-transform: uppercase; color: #9ca3af;
+    background: rgba(0,0,0,0.45); border-bottom: 1px solid rgba(255,255,255,0.06);
+  }}
+  .ct-prev-chrome {{
+    position: relative; overflow: hidden; padding: 7px 8px 6px;
+  }}
+  .ct-prev-bg {{
+    position: absolute; inset: 0; background-size: cover; background-position: center;
+    background-repeat: no-repeat; pointer-events: none; z-index: 0;
+  }}
+  .ct-prev-scrim {{
+    position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  }}
+  .ct-prev-tabs {{
+    position: relative; z-index: 2; display: flex; gap: 5px; margin-bottom: 6px;
+  }}
+  .ct-prev-tab {{
+    padding: 4px 9px; border-radius: 7px 7px 0 0; font-size: 10.5px;
+    border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.04);
+    color: #9ca3af; display: flex; align-items: center; gap: 5px;
+  }}
+  .ct-prev-tab.active {{
+    background: rgba(255,255,255,0.12); color: #f3f4f6; font-weight: 600;
+  }}
+  .ct-prev-dot {{ width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }}
+  .ct-prev-nav {{
+    position: relative; z-index: 2; display: flex; align-items: center; gap: 5px;
+  }}
+  .ct-prev-addr {{
+    flex: 1; min-width: 0; font-size: 10.5px; padding: 4px 9px; border-radius: 999px;
+    background: rgba(0,0,0,0.42); border: 1px solid #9146ff; color: #f3f4f6;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }}
+  .ct-prev-pill {{
+    font-size: 9.5px; font-weight: 700; padding: 3px 7px; border-radius: 999px;
+    border: 1px solid rgba(83,252,24,0.55); color: #b7ff9a; background: rgba(83,252,24,0.10);
+  }}
+  .ct-prev-body {{
+    position: relative; height: 158px; overflow: hidden;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 14px; gap: 10px;
+  }}
+  .ct-prev-search {{
+    position: relative; z-index: 2; width: 78%; padding: 6px 11px;
+    border-radius: 999px; font-size: 10.5px;
+    background: rgba(0,0,0,0.46); border: 1px solid rgba(255,255,255,0.16);
+  }}
+  .ct-prev-tiles {{
+    position: relative; z-index: 2; display: flex; gap: 9px;
+  }}
+  .ct-prev-tile {{
+    width: 58px; padding: 8px 6px; border-radius: 10px; text-align: center;
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12);
+    font-size: 9.5px; font-weight: 600;
+  }}
   html, body {{
     min-height: 100%;
     background:
@@ -387,37 +459,67 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
       </div>
       <div class="card" id="themeStudioCard">
         <h3>Custom Theme Studio</h3>
-        <small style="display:block;color:var(--muted);margin-bottom:8px;">Pick colors for every part of Swarm and use any image or animated GIF as your browser &amp; New Tab theme.</small>
-        <div class="ct-grid">
-          <label class="ct-swatch"><span>Accent</span><input type="color" id="ctAccent" value="#9146ff"></label>
-          <label class="ct-swatch"><span>Highlight</span><input type="color" id="ctAccent2" value="#53fc18"></label>
-          <label class="ct-swatch"><span>Top Bar</span><input type="color" id="ctBar" value="#100d1d"></label>
-          <label class="ct-swatch"><span>Background</span><input type="color" id="ctBg" value="#07060d"></label>
-          <label class="ct-swatch"><span>Text Color</span><input type="color" id="ctText" value="#f3f4f6"></label>
-        </div>
-        <div class="row">
-          <div><strong>Wallpaper / GIF URL</strong><small>Paste a direct .gif, .png, .jpg, or .webp URL</small></div>
-          <input class="field" id="ctBgUrl" type="text" placeholder="https://example.com/theme.gif" style="width:260px;">
-        </div>
-        <div class="row">
-          <div><strong>Upload local image or GIF</strong><small>Max 12 MB · stored locally on your PC</small></div>
-          <div style="display:flex;gap:8px;align-items:center;">
-            <input type="file" id="ctFileInput" accept="image/*" style="display:none;">
-            <button class="btn ghost" type="button" id="ctUploadBtn">Choose File</button>
-            <button class="btn ghost" type="button" id="ctClearBgBtn">Clear BG</button>
+        <small style="display:block;color:var(--muted);margin-bottom:12px;">Pick colors for every part of Swarm and use any image or animated GIF — watch the live preview on the right update as you tweak.</small>
+        <div class="ct-studio-split">
+          <div>
+            <div class="ct-grid">
+              <label class="ct-swatch"><span>Accent</span><input type="color" id="ctAccent" value="#9146ff"></label>
+              <label class="ct-swatch"><span>Highlight</span><input type="color" id="ctAccent2" value="#53fc18"></label>
+              <label class="ct-swatch"><span>Top Bar</span><input type="color" id="ctBar" value="#100d1d"></label>
+              <label class="ct-swatch"><span>Background</span><input type="color" id="ctBg" value="#07060d"></label>
+              <label class="ct-swatch"><span>Text Color</span><input type="color" id="ctText" value="#f3f4f6"></label>
+            </div>
+            <div class="row">
+              <div><strong>Wallpaper / GIF URL</strong><small>Direct .gif, .png, .jpg, or .webp URL</small></div>
+              <input class="field" id="ctBgUrl" type="text" placeholder="https://example.com/theme.gif" style="width:210px;">
+            </div>
+            <div class="row">
+              <div><strong>Upload local image / GIF</strong><small>Max 12 MB · stored locally</small></div>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <input type="file" id="ctFileInput" accept="image/*" style="display:none;">
+                <button class="btn ghost" type="button" id="ctUploadBtn">Choose File</button>
+                <button class="btn ghost" type="button" id="ctClearBgBtn">Clear</button>
+              </div>
+            </div>
+            <div class="row">
+              <div><strong>Dim overlay</strong><small id="ctOpacityVal">40%</small></div>
+              <input type="range" id="ctOpacity" min="0" max="95" value="40" style="width:150px;">
+            </div>
+            <div class="row">
+              <div><strong>Blur</strong><small id="ctBlurVal">0px</small></div>
+              <input type="range" id="ctBlur" min="0" max="20" value="0" style="width:150px;">
+            </div>
+            <div style="display:flex;gap:8px;margin-top:12px;">
+              <button class="btn" type="button" id="ctSaveBtn">Apply &amp; Save</button>
+              <button class="btn ghost" type="button" id="ctResetBtn">Reset to Juicer</button>
+            </div>
           </div>
-        </div>
-        <div class="row">
-          <div><strong>Background dim overlay</strong><small id="ctOpacityVal">40%</small></div>
-          <input type="range" id="ctOpacity" min="0" max="95" value="40" style="width:180px;">
-        </div>
-        <div class="row">
-          <div><strong>Background blur</strong><small id="ctBlurVal">0px</small></div>
-          <input type="range" id="ctBlur" min="0" max="20" value="0" style="width:180px;">
-        </div>
-        <div style="display:flex;gap:8px;margin-top:12px;">
-          <button class="btn" type="button" id="ctSaveBtn">Apply &amp; Save Custom Theme</button>
-          <button class="btn ghost" type="button" id="ctResetBtn">Reset to Juicer</button>
+
+          <div class="ct-preview-wrap" id="ctPreviewWrap">
+            <div class="ct-prev-label"><span>Live Preview</span><span id="ctPrevTag">Custom</span></div>
+            <div class="ct-prev-chrome" id="ctPrevChrome">
+              <div class="ct-prev-bg" id="ctPrevChromeBg"></div>
+              <div class="ct-prev-scrim" id="ctPrevChromeScrim"></div>
+              <div class="ct-prev-tabs">
+                <div class="ct-prev-tab active" id="ctPrevTabActive"><span class="ct-prev-dot" id="ctPrevDot"></span><span>xQc - Twitch</span></div>
+                <div class="ct-prev-tab" id="ctPrevTabIdle"><span>New Tab</span></div>
+              </div>
+              <div class="ct-prev-nav">
+                <div class="ct-prev-addr" id="ctPrevAddr">https://www.twitch.tv/xqc</div>
+                <div class="ct-prev-pill" id="ctPrevPill">🛡 ON</div>
+              </div>
+            </div>
+            <div class="ct-prev-body" id="ctPrevBody">
+              <div class="ct-prev-bg" id="ctPrevBodyBg"></div>
+              <div class="ct-prev-scrim" id="ctPrevBodyScrim"></div>
+              <div class="ct-prev-search" id="ctPrevSearch">Search the web...</div>
+              <div class="ct-prev-tiles" id="ctPrevTiles">
+                <div class="ct-prev-tile">Twitch</div>
+                <div class="ct-prev-tile">Kick</div>
+                <div class="ct-prev-tile">YouTube</div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
       <div class="card">
@@ -732,7 +834,78 @@ document.getElementById('clearHistBtn').onclick = async () => {{
 }};
 
 document.getElementById('setDefBtn').onclick = () => api('POST', '/api/system/default_browser', {{}});
+function updateThemePreviewBox(themeName, ct) {{
+  const p = ct || {{ accent: '#9146ff', accent2: '#53fc18', bar: '#100d1d', bg: '#07060d', text: '#f3f4f6', bg_url: '', bg_opacity: 40, bg_blur: 0, bg_version: 0 }};
+  const chrome = document.getElementById('ctPrevChrome');
+  const body = document.getElementById('ctPrevBody');
+  const tabAct = document.getElementById('ctPrevTabActive');
+  const tabIdle = document.getElementById('ctPrevTabIdle');
+  const dot = document.getElementById('ctPrevDot');
+  const addr = document.getElementById('ctPrevAddr');
+  const pill = document.getElementById('ctPrevPill');
+  const search = document.getElementById('ctPrevSearch');
+  const tag = document.getElementById('ctPrevTag');
+  if (!chrome || !body) return;
+
+  const accent = p.accent || '#9146ff';
+  const accent2 = p.accent2 || '#53fc18';
+  const bar = p.bar || '#100d1d';
+  const bg = p.bg || '#07060d';
+  const text = p.text || '#f3f4f6';
+  const src = p.bg_url === 'local'
+    ? `${{API}}/assets/theme_bg?token=${{encodeURIComponent(TOKEN)}}&v=${{p.bg_version || 0}}`
+    : (p.bg_url || '');
+  const op = Math.min(95, Math.max(0, p.bg_opacity ?? 40)) / 100;
+  const blur = (p.bg_blur || 0) > 0 ? `blur(${{p.bg_blur}}px)` : 'none';
+
+  chrome.style.background = bar;
+  body.style.background = bg;
+  if (tabAct) {{
+    tabAct.style.color = text;
+    tabAct.style.boxShadow = `inset 0 2px 0 ${{accent2}}`;
+    tabAct.style.borderColor = accent;
+  }}
+  if (tabIdle) tabIdle.style.color = text;
+  if (dot) {{
+    dot.style.background = accent2;
+    dot.style.boxShadow = `0 0 8px ${{accent2}}`;
+  }}
+  if (addr) {{
+    addr.style.borderColor = accent;
+    addr.style.color = text;
+  }}
+  if (pill) {{
+    pill.style.borderColor = accent2;
+    pill.style.color = accent2;
+  }}
+  if (search) {{
+    search.style.color = text;
+    search.style.borderColor = accent;
+  }}
+  document.querySelectorAll('#ctPrevTiles .ct-prev-tile').forEach(t => {{
+    t.style.color = text;
+  }});
+  if (tag) tag.textContent = themeName === 'custom' ? 'Custom' : (themeName || 'Juicer');
+
+  [['ctPrevChromeBg', 'ctPrevChromeScrim'], ['ctPrevBodyBg', 'ctPrevBodyScrim']].forEach(([bgId, scId]) => {{
+    const bl = document.getElementById(bgId);
+    const sc = document.getElementById(scId);
+    if (!bl || !sc) return;
+    if (src) {{
+      bl.style.backgroundImage = `url("${{src}}")`;
+      bl.style.filter = blur;
+      bl.style.display = 'block';
+      sc.style.background = `rgba(7,6,13,${{op.toFixed(2)}})`;
+      sc.style.display = 'block';
+    }} else {{
+      bl.style.display = 'none';
+      sc.style.display = 'none';
+    }}
+  }});
+}}
+
 function applyHomeCustomTheme(themeName, ct) {{
+  updateThemePreviewBox(themeName, ct);
   const layer = document.getElementById('ctBgLayer');
   const scrim = document.getElementById('ctBgScrim');
   if (themeName !== 'custom' || !ct) {{
