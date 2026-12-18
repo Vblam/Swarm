@@ -80,3 +80,7 @@
 ##.companion-ad-container
 ##.ytp-ad-overlay-container
 ##.ytp-ad-image-overlay
+||spade.twitch.tv^
+||countess.twitch.tv^
+||science.twitch.tv^
+||edge.ads.twitch.tv^

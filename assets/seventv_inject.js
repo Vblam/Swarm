@@ -46,6 +46,11 @@
         opacity: 0;
         transition: opacity 220ms ease;
       }
+      .chat-line__message {
+        content-visibility: auto;
+        contain-intrinsic-size: 0 28px;
+        contain: layout style paint;
+      }
     `;
     parent.appendChild(style);
   }
@@ -74,8 +79,8 @@
       if (!name || !hostObj?.url) continue;
       const files = Array.isArray(hostObj.files) ? hostObj.files : [];
       const pick =
-        files.find(f => f.name === '2x.webp') ||
         files.find(f => f.name === '1x.webp') ||
+        files.find(f => f.name === '2x.webp') ||
         files.find(f => f.name && f.name.endsWith('.webp')) ||
         files.find(f => f.name && f.name.endsWith('.avif')) ||
         files[0];
@@ -214,19 +219,34 @@
       sweepExistingChat();
     });
 
+    let observedTarget = null;
     const obs = new MutationObserver(mutations => {
       if (emoteMap.size === 0) return;
       for (const m of mutations) {
         for (const added of m.addedNodes) {
           if (added.nodeType !== 1) continue;
           if (added.matches && added.matches(CHAT_SELECTORS)) processElement(added);
-          if (added.querySelectorAll) {
+          else if (added.querySelectorAll) {
             added.querySelectorAll(CHAT_SELECTORS).forEach(processElement);
           }
         }
       }
     });
-    obs.observe(document.documentElement, { childList: true, subtree: true });
+    function attachChatObserver() {
+      const chatRoot =
+        document.querySelector('.chat-scrollable-area__message-container') ||
+        document.querySelector('[role="log"]') ||
+        document.querySelector('#chatroom-messages') ||
+        document.body ||
+        document.documentElement;
+      if (chatRoot && chatRoot !== observedTarget) {
+        obs.disconnect();
+        obs.observe(chatRoot, { childList: true, subtree: true });
+        observedTarget = chatRoot;
+      }
+    }
+    attachChatObserver();
+    setInterval(attachChatObserver, 3000);
 
     let prevHref = location.href;
     setInterval(() => {
