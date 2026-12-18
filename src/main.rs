@@ -1922,7 +1922,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.7.4 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.7.5 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),
@@ -1960,11 +1960,13 @@ fn main() {
     }
 
     {
-        let ab_bg = adblock_arc.clone();
+        let st_bg = app_state.clone();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(1500));
-            if let Ok(engine) = ab_bg.lock() {
-                engine.load_custom_rules_from_disk();
+            if let Ok(st) = st_bg.lock() {
+                if let Ok(engine) = st.adblock.lock() {
+                    engine.load_custom_rules_from_disk();
+                }
             }
         });
     }
