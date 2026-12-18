@@ -1791,7 +1791,7 @@ fn main() {
     let auto_check_updates = user_settings.auto_check_updates;
     let update_repo = user_settings.update_repo.clone();
 
-    let ab = AdblockEngine::load();
+    let ab = AdblockEngine::load_fast();
     ab.set_enabled(user_settings.enable_adblock);
     ab.set_whitelist(user_settings.adblock_whitelist.clone());
     let adblock_arc = Arc::new(Mutex::new(ab));
@@ -1847,25 +1847,31 @@ fn main() {
         None
     });
 
-    // Single-instance check BEFORE starting our own local API!
+    // Fast single-instance probe (80ms raw TCP connect avoids 800ms+ stall on stale running_instance.json)
     let inst_file = data_dir().join("running_instance.json");
     if let Ok(raw_inst) = std::fs::read_to_string(&inst_file) {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw_inst) {
             if let (Some(p), Some(tok)) = (v.get("port").and_then(|x| x.as_u64()), v.get("token").and_then(|x| x.as_str())) {
-                let agent = ureq::AgentBuilder::new()
-                    .timeout(std::time::Duration::from_millis(800))
-                    .build();
-                let focus_url = format!("http://127.0.0.1:{p}/api/window/focus?token={tok}");
-                if agent.post(&focus_url).send_string("{}").is_ok() {
-                    if let Some(ref open_u) = cli_url {
-                        let new_tab_url = format!("http://127.0.0.1:{p}/api/tabs/new?token={tok}");
-                        let body = serde_json::json!({ "url": open_u, "activate": true }).to_string();
-                        let _ = agent
-                            .post(&new_tab_url)
-                            .set("Content-Type", "application/json")
-                            .send_string(&body);
+                let port_u16 = p as u16;
+                let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port_u16));
+                if std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(80)).is_ok() {
+                    let agent = ureq::AgentBuilder::new()
+                        .timeout(std::time::Duration::from_millis(500))
+                        .build();
+                    let focus_url = format!("http://127.0.0.1:{p}/api/window/focus?token={tok}");
+                    if agent.post(&focus_url).send_string("{}").is_ok() {
+                        if let Some(ref open_u) = cli_url {
+                            let new_tab_url = format!("http://127.0.0.1:{p}/api/tabs/new?token={tok}");
+                            let body = serde_json::json!({ "url": open_u, "activate": true }).to_string();
+                            let _ = agent
+                                .post(&new_tab_url)
+                                .set("Content-Type", "application/json")
+                                .send_string(&body);
+                        }
+                        std::process::exit(0);
                     }
-                    std::process::exit(0);
+                } else {
+                    let _ = std::fs::remove_file(&inst_file);
                 }
             }
         }
@@ -1916,7 +1922,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.7.3 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.7.4 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),
@@ -1951,6 +1957,16 @@ fn main() {
     if ok != 1 {
         log_startup(&format!("ERROR: CEF initialize() failed with code {ok}"));
         std::process::exit(1);
+    }
+
+    {
+        let ab_bg = adblock_arc.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            if let Ok(engine) = ab_bg.lock() {
+                engine.load_custom_rules_from_disk();
+            }
+        });
     }
 
     if auto_check_updates && !update_repo.trim().is_empty() {

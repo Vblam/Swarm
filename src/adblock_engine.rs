@@ -48,6 +48,43 @@ impl AdblockEngine {
         }
     }
 
+    pub fn load_fast() -> Self {
+        let filter_path = data_dir().join("filters.txt");
+        if !filter_path.exists() {
+            let _ = fs::write(&filter_path, DEFAULT_FILTERS);
+        }
+        let rules = count_rules(DEFAULT_FILTERS);
+        let domains = extract_blocked_domains(DEFAULT_FILTERS);
+        let engine = build_engine(DEFAULT_FILTERS);
+        Self {
+            engine: Rc::new(RefCell::new(engine)),
+            blocked_count: Rc::new(Cell::new(0)),
+            filter_path,
+            rule_count: Rc::new(Cell::new(rules)),
+            blocked_domains: Rc::new(RefCell::new(domains)),
+            enabled: Rc::new(Cell::new(true)),
+            whitelist: Rc::new(RefCell::new(Vec::new())),
+            cached_script: Rc::new(RefCell::new(None)),
+        }
+    }
+
+    pub fn load_custom_rules_from_disk(&self) {
+        if let Ok(rules_text) = fs::read_to_string(&self.filter_path) {
+            if rules_text.len() > DEFAULT_FILTERS.len() + 64
+                && !rules_text.contains("sentry.io")
+                && !rules_text.contains("usher.ttvnw.net")
+            {
+                let rules = count_rules(&rules_text);
+                let domains = extract_blocked_domains(&rules_text);
+                let engine = build_engine(&rules_text);
+                *self.engine.borrow_mut() = engine;
+                self.rule_count.set(rules);
+                *self.blocked_domains.borrow_mut() = domains;
+                *self.cached_script.borrow_mut() = None;
+            }
+        }
+    }
+
     pub fn set_enabled(&self, enabled: bool) {
         self.enabled.set(enabled);
     }

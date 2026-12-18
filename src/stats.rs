@@ -20,6 +20,7 @@ pub fn ram_mb() -> u64 {
 
 pub fn start_ram_monitor() {
     std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_secs(4));
         loop {
             let mb = sample_swarm_ram_mb();
             if mb > 0 {
