@@ -1118,11 +1118,12 @@ async function refreshDownloadsLive() {{
 
 loadState();
 setInterval(() => {{
+  if (document.hidden) return;
   const dlPanel = document.getElementById('tab-downloads');
   if (dlPanel && dlPanel.classList.contains('active')) {{
     refreshDownloadsLive();
   }}
-}}, 400);
+}}, 750);
 </script>
 </body>
 </html>
@@ -1137,9 +1138,7 @@ pub fn home_http_url(port: u16, token: &str) -> String {
 }
 
 /// Writes Swarm's interactive Control Center to disk and returns its HTTP localhost URL.
-pub fn write_home_page(settings: &BrowserSettings, port: u16, token: &str) -> String {
-    let html = render_home_html(settings, port, token);
-    let out_path: PathBuf = data_dir().join("swarm_home.html");
-    let _ = fs::write(&out_path, &html);
+pub fn write_home_page(_settings: &BrowserSettings, port: u16, token: &str) -> String {
+    // /home is served straight from memory by local_api.rs — skip redundant 50 KB startup disk write.
     home_http_url(port, token)
 }

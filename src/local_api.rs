@@ -315,7 +315,7 @@ fn send_png(stream: &mut TcpStream, bytes: &[u8]) {
 
 fn send_media(stream: &mut TcpStream, content_type: &str, bytes: &[u8]) {
     let header = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: public, max-age=31536000, immutable\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
         bytes.len()
     );
     let _ = stream.write_all(header.as_bytes());

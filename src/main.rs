@@ -170,7 +170,9 @@ fn persist_session(state: &SharedAppState) {
             })
             .collect()
     };
-    session::save_session(&saved);
+    std::thread::spawn(move || {
+        session::save_session(&saved);
+    });
 }
 
 fn unique_download_path(dir: &str, suggested: &str) -> PathBuf {
@@ -2111,6 +2113,7 @@ fn main() {
         }
     }
 
+    let api_port = local_api::start_local_api(app_state.clone());
     stats::start_ram_monitor();
     {
         let sweeper_state = app_state.clone();
@@ -2124,7 +2127,6 @@ fn main() {
             }
         });
     }
-    let api_port = local_api::start_local_api(app_state.clone());
     let home_url = {
         let token = app_state
             .lock()
@@ -2156,7 +2158,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.9.0 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.9.1 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),
