@@ -15,6 +15,7 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     // Full-speed native Windows D3D11 + DirectComposition hardware GPU pipeline
     cmd.append_switch(Some(&CefString::from("ignore-gpu-blocklist")));
     cmd.append_switch(Some(&CefString::from("enable-gpu-rasterization")));
+    cmd.append_switch(Some(&CefString::from("enable-gpu-compositing")));
     cmd.append_switch(Some(&CefString::from("enable-oop-rasterization")));
     cmd.append_switch(Some(&CefString::from("enable-accelerated-2d-canvas")));
     cmd.append_switch(Some(&CefString::from("enable-smooth-scrolling")));
@@ -45,9 +46,9 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
         )),
     );
 
-    // Generous SSD disk cache (256 MB) + media cache (64 MB) for instant page loads & zero re-buffering
-    cmd.append_switch_with_value(Some(&CefString::from("disk-cache-size")), Some(&CefString::from("268435456")));
-    cmd.append_switch_with_value(Some(&CefString::from("media-cache-size")), Some(&CefString::from("67108864")));
+    // Generous SSD disk cache (512 MB) + media cache (128 MB) for instant page loads & zero re-buffering
+    cmd.append_switch_with_value(Some(&CefString::from("disk-cache-size")), Some(&CefString::from("536870912")));
+    cmd.append_switch_with_value(Some(&CefString::from("media-cache-size")), Some(&CefString::from("134217728")));
 
     // Kill noisy CEF disk log spam & debug stack-trace overhead
     cmd.append_switch_with_value(Some(&CefString::from("log-severity")), Some(&CefString::from("error")));

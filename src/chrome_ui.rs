@@ -48,6 +48,7 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
   .theme-bg-layer {{
     position: fixed; inset: 0; z-index: 0; pointer-events: none;
     background-size: cover; background-position: center; background-repeat: no-repeat;
+    will-change: transform; transform: translateZ(0); contain: strict;
     display: none;
   }}
   .theme-bg-scrim {{

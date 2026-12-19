@@ -498,7 +498,20 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
         }
 
         ("GET", "/api/tabs") => {
-            dispatch_ui(&state, UiCommand::SyncActiveZoom);
+            {
+                use std::sync::atomic::{AtomicU64, Ordering};
+                use std::time::{SystemTime, UNIX_EPOCH};
+                static LAST_ZOOM_SYNC_MS: AtomicU64 = AtomicU64::new(0);
+                let now_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                let prev = LAST_ZOOM_SYNC_MS.load(Ordering::Relaxed);
+                if now_ms.saturating_sub(prev) >= 5000 {
+                    LAST_ZOOM_SYNC_MS.store(now_ms, Ordering::Relaxed);
+                    dispatch_ui(&state, UiCommand::SyncActiveZoom);
+                }
+            }
             if let Ok(st) = state.lock() {
                 let active_dl_list: Vec<&DownloadEntry> = st
                     .downloads

@@ -61,6 +61,7 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
   .ct-bg-layer {{
     position: fixed; inset: 0; z-index: 0; pointer-events: none;
     background-size: cover; background-position: center; background-repeat: no-repeat;
+    will-change: transform; transform: translateZ(0); contain: strict;
     display: none;
   }}
   .ct-bg-scrim {{
@@ -158,7 +159,7 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
   .topbar {{
     display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px;
     padding: 14px 24px; border-bottom: 1px solid var(--border);
-    background: rgba(11,14,20,0.72); backdrop-filter: blur(12px);
+    background: rgba(11,14,20,0.86);
     position: sticky; top: 0; z-index: 20;
   }}
   .brand {{ display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; }}
