@@ -887,3 +887,105 @@ pub const VIDEO_KEYS_SCRIPT: &str = r#"(() => {
   }, true);
 })();"#;
 
+
+
+pub const YOUTUBE_SHORTCUTS_FIX_SCRIPT: &str = r#"(() => {
+  if (!location.hostname.includes('youtube.com')) return;
+  if (window.__swarmYtShortcutsActive) return;
+  window.__swarmYtShortcutsActive = true;
+
+  function isTypingTarget(el) {
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      const tag = cur.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (cur.isContentEditable) return true;
+      const ce = cur.getAttribute && cur.getAttribute('contenteditable');
+      if (ce === '' || ce === 'true' || ce === 'plaintext-only') return true;
+      const role = cur.getAttribute && cur.getAttribute('role');
+      if (role === 'textbox' || role === 'searchbox' || role === 'combobox') return true;
+      if (cur.id === 'contenteditable-root' || cur.id === 'search-input') return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function isInteractiveTarget(el) {
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      const tag = cur.tagName;
+      if (tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY' || tag === 'OPTION') return true;
+      const role = cur.getAttribute && cur.getAttribute('role');
+      if (role === 'button' || role === 'link' || role === 'menuitem') return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function isWatchLikePage() {
+    const p = location.pathname;
+    return p.startsWith('/watch') || p.startsWith('/live') || p.startsWith('/shorts');
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    if (!isWatchLikePage()) return;
+    if (isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return;
+
+    const player = document.querySelector('#movie_player');
+    const video = (player && player.querySelector('video')) || document.querySelector('video.html5-main-video');
+    if (!video) return;
+
+    // If focus is already inside #movie_player, let YouTube handle its own native shortcuts (prevents double-skip/pause).
+    if (player && (player.contains(e.target) || player.contains(document.activeElement))) return;
+
+    const k = e.key;
+    const lower = (k || '').toLowerCase();
+
+    if (k === 'ArrowLeft') {
+      e.preventDefault();
+      e.stopPropagation();
+      video.currentTime = Math.max(0, video.currentTime - 5);
+    } else if (k === 'ArrowRight') {
+      e.preventDefault();
+      e.stopPropagation();
+      const maxT = Number.isFinite(video.duration) ? video.duration : video.currentTime + 5;
+      video.currentTime = Math.min(maxT, video.currentTime + 5);
+    } else if (lower === 'j') {
+      e.preventDefault();
+      e.stopPropagation();
+      video.currentTime = Math.max(0, video.currentTime - 10);
+    } else if (lower === 'l') {
+      e.preventDefault();
+      e.stopPropagation();
+      const maxT = Number.isFinite(video.duration) ? video.duration : video.currentTime + 10;
+      video.currentTime = Math.min(maxT, video.currentTime + 10);
+    } else if (lower === 'k') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (video.paused) video.play().catch(() => {});
+      else video.pause();
+    } else if (e.code === 'Space' || k === ' ') {
+      if (isInteractiveTarget(e.target) || isInteractiveTarget(document.activeElement)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (video.paused) video.play().catch(() => {});
+      else video.pause();
+    } else if (lower === 'm') {
+      e.preventDefault();
+      e.stopPropagation();
+      video.muted = !video.muted;
+    } else if (lower === 'f') {
+      e.preventDefault();
+      e.stopPropagation();
+      const fsBtn = player && player.querySelector('.ytp-fullscreen-button');
+      if (fsBtn) {
+        fsBtn.click();
+      } else if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      } else {
+        (player || video).requestFullscreen().catch(() => {});
+      }
+    }
+  }, true);
+})();"#;

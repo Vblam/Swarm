@@ -1551,6 +1551,11 @@ wrap_load_handler! {
                 let sb_url = CefString::from("swarm://sponsorblock.js");
                 frame.execute_java_script(Some(&sb_cs), Some(&sb_url), 0);
             }
+            if url.contains("youtube.com") {
+                let ysk_cs = CefString::from(privacy::YOUTUBE_SHORTCUTS_FIX_SCRIPT);
+                let ysk_url = CefString::from("swarm://yt_shortcuts.js");
+                frame.execute_java_script(Some(&ysk_cs), Some(&ysk_url), 0);
+            }
             if settings.youtube_auto_max_quality && url.contains("youtube.com") {
                 let q_cs = CefString::from(privacy::YOUTUBE_AUTO_QUALITY_SCRIPT);
                 let q_url = CefString::from("swarm://yt_auto_quality.js");
@@ -2104,7 +2109,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.8.6 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.8.7 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),
