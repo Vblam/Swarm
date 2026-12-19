@@ -307,7 +307,7 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
 <div class="ct-bg-layer" id="ctBgLayer"></div>
 <div class="ct-bg-scrim" id="ctBgScrim"></div>
   <header class="topbar">
-    <div class="brand"><img class="brand-avatar" src="http://127.0.0.1:{port}/assets/logo.png?token={token}" alt="xQc">Swarm <span class="juicer-tag">JUICER</span> <span class="muted" id="verLabel">v0.5.1</span></div>
+    <div class="brand"><img class="brand-avatar" src="http://127.0.0.1:{port}/assets/logo.png?token={token}" alt="xQc">Swarm <span class="juicer-tag" id="juicerTag" style="display:none">JUICER</span> <span class="muted" id="verLabel">v0.5.1</span></div>
     <nav class="nav" id="nav">
       <button data-tab="home" class="active">Home</button>
       <button data-tab="shields">Shields</button>
@@ -332,12 +332,12 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
           <img class="hero-avatar" src="http://127.0.0.1:{port}/assets/logo.png?token={token}" alt="xQc">
           <div class="clock" id="clock">--:--</div>
         </div>
-        <div class="xqc-quote" id="xqcQuote" title="Click for another Juicer line">I ENJOYED MY STAY · xqcL</div>
+        <div class="xqc-quote" id="xqcQuote" style="display:none" title="Click for another Juicer line">I ENJOYED MY STAY · xqcL</div>
         <form class="search" id="searchForm">
           <input id="q" type="text" placeholder="Search the web, chat... or enter a URL" autofocus autocomplete="off">
-          <button class="btn" type="submit">Go Agane</button>
+          <button class="btn" type="submit" id="searchSubmitBtn">Search</button>
         </form>
-        <div class="xqc-hub">
+        <div class="xqc-hub" id="xqcHub" style="display:none">
           <a class="xqc-pill twitch" href="https://www.twitch.tv/xqc"><span class="pill-dot" style="background:#9146ff"></span>xQc Twitch</a>
           <a class="xqc-pill kick" href="https://kick.com/xqc"><span class="pill-dot" style="background:#53fc18"></span>xQc Kick</a>
           <a class="xqc-pill yt" href="https://www.youtube.com/@xQcOW"><span class="pill-dot" style="background:#ef4444"></span>xQc YouTube</a>
@@ -438,6 +438,7 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
           <input class="field" id="sHome" style="width:260px">
         </div>
         <div class="row"><div><strong>Show Bookmarks Bar</strong><small>Toggle anytime with Ctrl+Shift+B</small></div><input type="checkbox" id="sBmBar"></div>
+        <div class="row"><div><strong>Show xQc / Juicer mode on Home</strong><small>Shows xQc quick links (Twitch, Kick, YouTube, Clips, Reddit, X) &amp; Juicer tag/quotes</small></div><input type="checkbox" id="sXqcHub"></div>
         <div class="row"><div><strong>Restore tabs on startup</strong><small>Reopen your previous tabs when Swarm launches</small></div><input type="checkbox" id="sRestore"></div>
         <div class="row"><div><strong>Default Browser</strong><div class="muted">Set Swarm as your official Windows web browser</div></div><button class="btn" id="setDefBtn" type="button">Set as Default</button></div>
       </div>
@@ -761,6 +762,12 @@ async function loadState() {{
     document.getElementById('sSearch').value = s.search_engine;
     document.getElementById('sHome').value = s.home_url;
     document.getElementById('sBmBar').checked = !!s.show_bookmarks_bar;
+    const xqcOn = !!s.show_xqc_hub;
+    document.getElementById('sXqcHub').checked = xqcOn;
+    document.getElementById('xqcHub').style.display = xqcOn ? 'flex' : 'none';
+    document.getElementById('xqcQuote').style.display = xqcOn ? '' : 'none';
+    document.getElementById('juicerTag').style.display = xqcOn ? '' : 'none';
+    document.getElementById('searchSubmitBtn').textContent = xqcOn ? 'Go Agane' : 'Search';
     document.getElementById('sRestore').checked = !!s.restore_session;
     document.getElementById('sGpu').value = s.gpu_backend;
     document.getElementById('sProc').value = s.renderer_process_limit;
@@ -1021,6 +1028,7 @@ document.getElementById('saveSettingsBtn').onclick = async () => {{
     search_engine: document.getElementById('sSearch').value,
     home_url: document.getElementById('sHome').value.trim(),
     show_bookmarks_bar: document.getElementById('sBmBar').checked,
+    show_xqc_hub: document.getElementById('sXqcHub').checked,
     restore_session: document.getElementById('sRestore').checked,
     gpu_backend: document.getElementById('sGpu').value,
     renderer_process_limit: Number(document.getElementById('sProc').value),

@@ -1058,6 +1058,9 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 if let Some(v) = json_body.get("home_url").and_then(|x| x.as_str()) {
                     st.settings.home_url = v.trim().to_string();
                 }
+                if let Some(v) = json_body.get("show_xqc_hub").and_then(|x| x.as_bool()) {
+                    st.settings.show_xqc_hub = v;
+                }
                 if let Some(v) = json_body.get("show_bookmarks_bar").and_then(|x| x.as_bool()) {
                     st.settings.show_bookmarks_bar = v;
                     win_host::set_chrome_height(if v {

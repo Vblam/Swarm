@@ -66,6 +66,7 @@ pub struct BrowserSettings {
     pub update_repo: String,
     pub restore_session: bool,
     pub show_bookmarks_bar: bool,
+    pub show_xqc_hub: bool,
     pub disable_background_throttling: bool,
     pub keep_alive_sites: Vec<String>,
     pub zoom_levels: HashMap<String, f64>,
@@ -109,6 +110,7 @@ impl Default for BrowserSettings {
             update_repo: "Vblam/Swarm".to_string(),
             restore_session: true,
             show_bookmarks_bar: true,
+            show_xqc_hub: false,
             disable_background_throttling: false,
             keep_alive_sites: vec![
                 "twitch.tv".to_string(),
