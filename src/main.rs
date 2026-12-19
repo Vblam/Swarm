@@ -509,40 +509,41 @@ fn close_tab_on_ui(rt: &SharedRuntime, id: u64) {
         .ok()
         .and_then(|mut r| r.tabs.remove(&id));
 
-    if let Some(browser) = browser_opt {
-        if let Some(host) = browser.host() {
-            host.close_browser(1);
-        }
-    }
-
-    let (next_active_hwnd, need_new_tab) = {
+    let (dying_hwnd, next_active_hwnd, need_new_tab) = {
         let Ok(mut st) = rt.app_state.lock() else { return };
-        if let Some(tab) = st.tabs.iter().find(|t| t.id == id) {
-            if (tab.url.starts_with("http://") || tab.url.starts_with("https://"))
-                && !tab.url.starts_with("http://127.0.0.1:")
-            {
-                let u = tab.url.clone();
-                st.closed_tabs.push(u);
-                if st.closed_tabs.len() > 25 {
-                    st.closed_tabs.remove(0);
-                }
+        let Some(old_idx) = st.tabs.iter().position(|t| t.id == id) else {
+            return;
+        };
+        let dying = st.tabs[old_idx].hwnd;
+        if (st.tabs[old_idx].url.starts_with("http://") || st.tabs[old_idx].url.starts_with("https://"))
+            && !st.tabs[old_idx].url.starts_with("http://127.0.0.1:")
+        {
+            let u = st.tabs[old_idx].url.clone();
+            st.closed_tabs.push(u);
+            if st.closed_tabs.len() > 25 {
+                st.closed_tabs.remove(0);
             }
         }
-        let old_idx = st.tabs.iter().position(|t| t.id == id);
-        st.tabs.retain(|t| t.id != id);
+        st.tabs.remove(old_idx);
         if st.tabs.is_empty() {
             st.active_tab_id = 0;
-            (None, true)
+            (dying, None, true)
         } else {
             if st.active_tab_id == id {
-                let idx = old_idx.unwrap_or(0).min(st.tabs.len() - 1);
+                let idx = old_idx.min(st.tabs.len() - 1);
                 st.active_tab_id = st.tabs[idx].id;
             }
             let active_id = st.active_tab_id;
             let hwnd = st.tabs.iter().find(|t| t.id == active_id).and_then(|t| t.hwnd);
-            (hwnd, false)
+            (dying, hwnd, false)
         }
     };
+
+    // Hide the closing tab and move focus to the next tab BEFORE tearing down the browser
+    // so Win32 never leaves focus/capture on a dying child HWND.
+    if let Some(h) = dying_hwnd {
+        win_host::hide_hwnd(h);
+    }
 
     if need_new_tab {
         spawn_tab_on_ui(rt, None, true);
@@ -555,6 +556,12 @@ fn close_tab_on_ui(rt: &SharedRuntime, id: u64) {
             wake_tab_on_ui(rt, active_id);
         }
         persist_session(&rt.app_state);
+    }
+
+    if let Some(browser) = browser_opt {
+        if let Some(host) = browser.host() {
+            host.close_browser(1);
+        }
     }
 }
 
@@ -878,6 +885,7 @@ wrap_task! {
                 UiCommand::SweepIdleTabs => {
                     sweep_idle_tabs_on_ui(&self.rt, false);
                 }
+                UiCommand::DestroyChildHwnd { hwnd } => win_host::destroy_child_hwnd(*hwnd),
                 UiCommand::SyncActiveZoom => {
                     if let Some(b) = active_browser(&self.rt) {
                         if let Some(host) = b.host() {
@@ -1761,9 +1769,17 @@ wrap_life_span_handler! {
                 if let Some(b) = browser {
                     if let Some(host) = b.host() {
                         let hwnd = cef_hwnd_to_isize(host.window_handle());
-                        win_host::destroy_child_hwnd(hwnd);
+                        if hwnd != 0 {
+                            win_host::hide_hwnd(hwnd);
+                            let mut task = UiCommandTask::new(
+                                UiCommand::DestroyChildHwnd { hwnd },
+                                self.rt.clone(),
+                            );
+                            let _ = post_task(ThreadId::UI, Some(&mut task));
+                        }
                     }
                 }
+                // Always return 1 for child tabs so CEF never sends WM_CLOSE to the parent window.
                 return 1;
             }
             0
@@ -2109,7 +2125,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.8.7 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.8.8 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),

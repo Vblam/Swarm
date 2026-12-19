@@ -143,6 +143,7 @@ pub enum UiCommand {
     ReloadTab { id: u64 },
     MuteOtherTabs { keep_id: u64 },
     SyncActiveZoom,
+    DestroyChildHwnd { hwnd: isize },
     DuplicateTab { id: u64 },
     CloseOtherTabs { id: u64 },
     ReorderTab { from_id: u64, to_id: u64 },

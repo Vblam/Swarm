@@ -623,9 +623,20 @@ function renderTabs(data) {{
         openTabMenu(t, e.clientX, e.clientY);
       }};
       el.onclick = () => api('POST', '/api/tabs/switch', {{ id: t.id }}).then(refresh);
+      el.onmousedown = (e) => {{
+        if (e.button === 1) {{
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+      }};
       el.onauxclick = (e) => {{
         if (e.button === 1) {{
           e.preventDefault();
+          e.stopPropagation();
+          if (window.__swarmClosingTabs && window.__swarmClosingTabs.has(t.id)) return;
+          if (!window.__swarmClosingTabs) window.__swarmClosingTabs = new Set();
+          window.__swarmClosingTabs.add(t.id);
+          setTimeout(() => window.__swarmClosingTabs && window.__swarmClosingTabs.delete(t.id), 1200);
           api('POST', '/api/tabs/close', {{ id: t.id }}).then(refresh);
         }}
       }};

@@ -527,9 +527,12 @@ mod imp {
     }
 
     pub fn destroy_child_hwnd(hwnd: isize) {
-        if hwnd != 0 {
+        let parent = PARENT_HWND.load(Ordering::SeqCst);
+        let chrome = CHROME_HWND.load(Ordering::SeqCst);
+        if hwnd != 0 && hwnd != parent && hwnd != chrome {
             let _ = ACTIVE_TAB_HWND.compare_exchange(hwnd, 0, Ordering::SeqCst, Ordering::SeqCst);
             unsafe {
+                ShowWindow(hwnd as HWND, SW_HIDE);
                 let _ = DestroyWindow(hwnd as HWND);
             }
         }
@@ -553,7 +556,15 @@ mod imp {
             let (w, h) = client_size(parent);
             let ch = if HIDE_CHROME_FS.load(Ordering::SeqCst) { 0 } else { current_chrome_height() };
             unsafe {
-                MoveWindow(hwnd as HWND, 0, ch, w, (h - ch).max(1), 1);
+                let _ = SetWindowPos(
+                    hwnd as HWND,
+                    std::ptr::null_mut(),
+                    0,
+                    ch,
+                    w,
+                    (h - ch).max(1),
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                );
                 ShowWindow(hwnd as HWND, SW_SHOW);
                 SetFocus(hwnd as HWND);
             }
