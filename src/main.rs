@@ -139,6 +139,16 @@ fn is_auth_host(url: &str) -> bool {
         || contains_ascii_ci(url, "hcaptcha.com")
         || contains_ascii_ci(url, "recaptcha.net")
         || contains_ascii_ci(url, "gstatic.com/recaptcha")
+        || contains_ascii_ci(url, "accounts.youtube.com")
+        || contains_ascii_ci(url, "firebaseapp.com/__/auth")
+        || contains_ascii_ci(url, "web.app/__/auth")
+        || contains_ascii_ci(url, "supabase.co/auth")
+        || contains_ascii_ci(url, "auth0.com")
+        || contains_ascii_ci(url, "clerk.accounts.dev")
+        || contains_ascii_ci(url, "discord.com/oauth2")
+        || contains_ascii_ci(url, "id.twitch.tv")
+        || contains_ascii_ci(url, "github.com/login/oauth")
+        || contains_ascii_ci(url, "accounts.google.com/gsi")
 }
 
 fn persist_session(state: &SharedAppState) {
@@ -1742,6 +1752,21 @@ wrap_life_span_handler! {
             let source = frame
                 .map(|f| CefString::from(&f.url()).to_string())
                 .unwrap_or_else(|| target.clone());
+
+            // Always allow real popups (with intact window.opener) for OAuth / Sign-In flows
+            // such as "Continue with Google" (Firebase, Supabase, Auth0, GSI, Twitch, Discord, etc.)
+            // and explicit NEW_POPUP windows (so postMessage / window.close work properly).
+            let is_oauth = target.is_empty()
+                || target == "about:blank"
+                || is_auth_host(&target)
+                || contains_ascii_ci(&target, "/oauth")
+                || contains_ascii_ci(&target, "client_id=")
+                || _target_disposition == WindowOpenDisposition::NEW_POPUP;
+
+            if is_oauth {
+                return 0;
+            }
+
             if let Ok(engine) = self.rt.adblock.lock() {
                 if engine.is_enabled()
                     && !engine.is_whitelisted(&source)
@@ -2125,7 +2150,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.8.8 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v0.8.9 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),
