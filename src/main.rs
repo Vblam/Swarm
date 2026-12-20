@@ -462,7 +462,10 @@ fn spawn_tab_on_ui(rt: &SharedRuntime, url_opt: Option<String>, activate: bool) 
         None,
         None,
     );
-    persist_session(&rt.app_state);
+    let state_for_save = rt.app_state.clone();
+    std::thread::spawn(move || {
+        persist_session(&state_for_save);
+    });
 }
 
 fn focus_active_browser(rt: &SharedRuntime) {
@@ -1791,10 +1794,11 @@ wrap_life_span_handler! {
                 }
             }
             if !self.is_chrome && (target.starts_with("http://") || target.starts_with("https://")) {
+                let activate = !matches!(_target_disposition, WindowOpenDisposition::NEW_BACKGROUND_TAB);
                 let mut task = UiCommandTask::new(
                     UiCommand::NewTab {
                         url: Some(target),
-                        activate: true,
+                        activate,
                     },
                     self.rt.clone(),
                 );
