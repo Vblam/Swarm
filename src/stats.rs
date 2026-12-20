@@ -26,7 +26,7 @@ pub fn start_ram_monitor() {
             if mb > 0 {
                 RAM_MB.store(mb, Ordering::Relaxed);
             }
-            std::thread::sleep(std::time::Duration::from_secs(5));
+            std::thread::sleep(std::time::Duration::from_secs(10));
         }
     });
 }

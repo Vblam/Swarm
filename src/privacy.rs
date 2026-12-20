@@ -122,7 +122,7 @@ pub const SPONSORBLOCK_SCRIPT: &str = r#"(() => {
     }
   };
 
-  setInterval(tick, 450);
+  setInterval(() => { if (!document.hidden) tick(); }, 600);
   window.addEventListener('yt-navigate-finish', () => { lastVid = null; tick(); });
 })();"#;
 
@@ -143,7 +143,7 @@ pub const TWITCH_AUTOCLAIM_SCRIPT: &str = r#"(() => {
       }
     }
   };
-  setInterval(tryClaim, 3000);
+  setInterval(() => { if (!document.hidden) tryClaim(); }, 3500);
 })();"#;
 
 pub const COOKIE_DISMISSER_SCRIPT: &str = r#"(() => {
@@ -356,7 +356,7 @@ pub const YOUTUBE_ADBLOCK_SCRIPT: &str = r#"(() => {
     }
   };
 
-  setInterval(tick, 350);
+  setInterval(() => { if (!document.hidden) tick(); }, 500);
   window.addEventListener('yt-navigate-finish', tick);
 })();"#;
 
@@ -389,7 +389,7 @@ pub const YOUTUBE_AUTO_QUALITY_SCRIPT: &str = r#"(() => {
     } catch (_) {}
   };
 
-  setInterval(applyBest, 800);
+  setInterval(() => { if (!document.hidden) applyBest(); }, 1500);
   window.addEventListener('yt-navigate-finish', () => { appliedVid = null; setTimeout(applyBest, 400); });
 })();"#;
 

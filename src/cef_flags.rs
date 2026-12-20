@@ -9,14 +9,17 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
         _ => "d3d11",
     };
 
-    // Stutter-free V8 heap (no micro-GC freezes)
-    let js_heap = settings.js_heap_limit_mb.clamp(512, 2048);
+    // Real process cap + right-sized V8 heap (saves hundreds of MB across tabs while keeping GC smooth)
+    let proc_limit = settings.renderer_process_limit.clamp(2, 8);
+    let js_heap = settings.js_heap_limit_mb.clamp(384, 2048);
 
-    // Full-speed native Windows D3D11 + DirectComposition hardware GPU pipeline
+    // Full-speed native Windows D3D11 + zero-copy GPU rasterization pipeline
     cmd.append_switch(Some(&CefString::from("ignore-gpu-blocklist")));
     cmd.append_switch(Some(&CefString::from("enable-gpu-rasterization")));
     cmd.append_switch(Some(&CefString::from("enable-gpu-compositing")));
     cmd.append_switch(Some(&CefString::from("enable-oop-rasterization")));
+    cmd.append_switch(Some(&CefString::from("enable-zero-copy")));
+    cmd.append_switch(Some(&CefString::from("enable-gpu-memory-buffer-video-frames")));
     cmd.append_switch(Some(&CefString::from("enable-accelerated-2d-canvas")));
     cmd.append_switch(Some(&CefString::from("enable-smooth-scrolling")));
     cmd.append_switch_with_value(Some(&CefString::from("use-angle")), Some(&CefString::from(angle)));
@@ -25,36 +28,43 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
         cmd.append_switch(Some(&CefString::from("enable-accelerated-video-decode")));
         cmd.append_switch_with_value(
             Some(&CefString::from("enable-features")),
-            Some(&CefString::from("D3D11VideoDecoder,PlatformHEVCDecoderSupport,DirectCompositionVideoOverlays,CanvasOopRasterization,HighEfficiencyModeAvailable")),
+            Some(&CefString::from(
+                "D3D11VideoDecoder,PlatformHEVCDecoderSupport,DirectCompositionVideoOverlays,CanvasOopRasterization,HighEfficiencyModeAvailable,CalculateNativeWinOcclusion",
+            )),
         );
     } else {
         cmd.append_switch_with_value(
             Some(&CefString::from("enable-features")),
-            Some(&CefString::from("HighEfficiencyModeAvailable")),
+            Some(&CefString::from("HighEfficiencyModeAvailable,CalculateNativeWinOcclusion")),
         );
     }
 
     // Fast HTTP/3 QUIC networking
     cmd.append_switch(Some(&CefString::from("enable-quic")));
 
-    // Default Chromium process isolation (separate main thread per heavy site so Twitch JS never stalls other tabs)
-    // + silky V8 young-gen semi-space (16 MB) to prevent GC frame hitches
+    // Enforce renderer process limit (was previously ignored!) to stop RAM multiplying across minor tabs
+    cmd.append_switch_with_value(
+        Some(&CefString::from("renderer-process-limit")),
+        Some(&CefString::from(proc_limit.to_string().as_str())),
+    );
+
+    // Lean, stutter-free V8 semi-space (8 MB per renderer instead of 16 MB)
     cmd.append_switch_with_value(
         Some(&CefString::from("js-flags")),
         Some(&CefString::from(
-            format!("--max-old-space-size={js_heap} --max-semi-space-size=16").as_str(),
+            format!("--max-old-space-size={js_heap} --max-semi-space-size=8").as_str(),
         )),
     );
 
-    // Generous SSD disk cache (512 MB) + media cache (128 MB) for instant page loads & zero re-buffering
-    cmd.append_switch_with_value(Some(&CefString::from("disk-cache-size")), Some(&CefString::from("536870912")));
-    cmd.append_switch_with_value(Some(&CefString::from("media-cache-size")), Some(&CefString::from("134217728")));
+    // Balanced SSD disk cache (256 MB) + media cache (64 MB) for fast loads without hoarding RAM
+    cmd.append_switch_with_value(Some(&CefString::from("disk-cache-size")), Some(&CefString::from("268435456")));
+    cmd.append_switch_with_value(Some(&CefString::from("media-cache-size")), Some(&CefString::from("67108864")));
 
     // Kill noisy CEF disk log spam & debug stack-trace overhead
     cmd.append_switch_with_value(Some(&CefString::from("log-severity")), Some(&CefString::from("error")));
     cmd.append_switch(Some(&CefString::from("disable-in-process-stack-traces")));
 
-    // Strip genuinely unused Chromium background telemetry & ML bloat (keeps SpareRendererForSitePerProcess, Prerender2 & BackForwardCache ON)
+    // Strip Chromium background telemetry, ML bloat & spare/frozen tab memory hogs
     cmd.append_switch(Some(&CefString::from("disable-background-networking")));
     cmd.append_switch(Some(&CefString::from("disable-component-update")));
     cmd.append_switch(Some(&CefString::from("disable-default-apps")));
@@ -71,10 +81,11 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
 
     // Prevent X/Twitter & Cloudflare from flagging CEF as an automated bot
     cmd.append_switch_with_value(Some(&CefString::from("disable-blink-features")), Some(&CefString::from("AutomationControlled")));
+    // Disable SpareRendererForSitePerProcess (saves ~60-120 MB idle) and BackForwardCache (frees old YT/Twitch heaps immediately)
     cmd.append_switch_with_value(
         Some(&CefString::from("disable-features")),
         Some(&CefString::from(
-            "OptimizationGuideOnDeviceModel,OptimizationTargetPrediction,SegmentationPlatform,HistoryEmbeddings,Translate,OptimizationGuideModelDownloading,OptimizationHints,MediaRouter,AutofillServerCommunication,InterestFeedContentSuggestions,PrivacySandboxSettings4,Spellcheck,LiveCaption,GlobalMediaControls,LensOverlay,TabSearch,ReadingList,ChromeWhatsNewUI,FedCm",
+            "SpareRendererForSitePerProcess,BackForwardCache,OptimizationGuideOnDeviceModel,OptimizationTargetPrediction,SegmentationPlatform,HistoryEmbeddings,Translate,OptimizationGuideModelDownloading,OptimizationHints,MediaRouter,AutofillServerCommunication,InterestFeedContentSuggestions,PrivacySandboxSettings4,Spellcheck,LiveCaption,GlobalMediaControls,LensOverlay,TabSearch,ReadingList,ChromeWhatsNewUI,FedCm",
         )),
     );
 
