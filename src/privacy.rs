@@ -478,86 +478,176 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
   injectCss();
   document.addEventListener('DOMContentLoaded', injectCss, { once: true });
 
-  // VAFT-style HLS playlist interceptor: swaps stitched-ad playlists to clean embed/backup stream
-  const AD_SIGNIFIER = 'stitched-ad';
-  const CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko';
-  const origFetch = window.fetch;
+  // Shared VAFT-style HLS interceptor source (runs both on window AND inside Twitch's blob Web Worker!)
+  const WORKER_PATCH = `
+    (function() {
+      if (self.__swarmTwWorkerPatched) return;
+      self.__swarmTwWorkerPatched = true;
+      const AD_SIGNIFIER = 'stitched-ad';
+      const CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko';
+      const BACKUP_TYPES = ['embed', 'autoplay', 'thunderdome', 'picture-by-picture'];
+      const origFetch = self.fetch;
+      let cachedBackupUrl = null;
+      let cachedBackupAt = 0;
 
-  async function fetchBackupToken(channel) {
-    try {
-      const gqlBody = JSON.stringify({
-        operationName: 'PlaybackAccessToken',
-        extensions: {
-          persistedQuery: {
-            version: 1,
-            sha256Hash: '0828119ded1c13477966434e15800ff57ddacf13ba1911c129dc2200705b0712'
+      function notify(msg) {
+        try {
+          if (typeof self.postMessage === 'function' && !self.document) {
+            self.postMessage({ type: '__swarm_tw_ad', msg: msg });
+          } else if (self.__swarmTwNotify) {
+            self.__swarmTwNotify(msg);
           }
-        },
-        variables: {
-          isLive: true,
-          login: channel,
-          isVod: false,
-          vodID: '',
-          playerType: 'embed'
+        } catch (_) {}
+      }
+
+      function stripAdSegments(text) {
+        const lines = text.split('\\n');
+        const out = [];
+        let skipNext = false;
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+          const isAdMeta = line.includes(AD_SIGNIFIER) || line.includes('twitch-stitched-ad') || line.includes('AMAZON-AD') || line.includes('twitch-ad');
+          if (isAdMeta) {
+            if (line.startsWith('#EXTINF')) skipNext = true;
+            continue;
+          }
+          if (line.startsWith('#EXTINF') && (i + 1 < lines.length) && (lines[i + 1].includes('stitched-ad') || lines[i + 1].includes('/ad/'))) {
+            skipNext = true;
+            continue;
+          }
+          if (skipNext && !line.startsWith('#')) {
+            skipNext = false;
+            continue;
+          }
+          out.push(line);
         }
-      });
-      const r = await origFetch('https://gql.twitch.tv/gql', {
-        method: 'POST',
-        headers: { 'Client-ID': CLIENT_ID, 'Content-Type': 'application/json' },
-        body: gqlBody
-      });
-      if (!r.ok) return null;
-      const data = await r.json();
-      return data && data.data && data.data.streamPlaybackAccessToken;
-    } catch (_) {
-      return null;
-    }
-  }
+        return out.join('\\n');
+      }
 
-  window.fetch = async function(input, init) {
-    const url = typeof input === 'string' ? input : (input && input.url) || '';
-    const resp = await origFetch.apply(this, arguments);
+      function hasAds(text) {
+        return text && (text.includes(AD_SIGNIFIER) || text.includes('twitch-stitched-ad') || text.includes('AMAZON-AD') || text.includes('X-TV-TWITCH-AD-URL'));
+      }
 
-    if (url.includes('usher.ttvnw.net/api/channel/hls/') || url.includes('.m3u8')) {
-      try {
-        const clone = resp.clone();
-        const text = await clone.text();
-        if (text.includes(AD_SIGNIFIER) || text.includes('twitch-stitched-ad') || text.includes('AMAZON-AD')) {
-          const m = url.match(/\/hls\/([^./?]+)/) || location.pathname.match(/^\/([^/]+)/);
-          const channel = m ? m[1].toLowerCase() : null;
-          if (channel) {
-            const tok = await fetchBackupToken(channel);
-            if (tok && tok.value && tok.signature) {
-              const backupUrl = `https://usher.ttvnw.net/api/channel/hls/${encodeURIComponent(channel)}.m3u8?allow_source=true&fast_bread=true&player_backend=mediaplayer&sig=${encodeURIComponent(tok.signature)}&token=${encodeURIComponent(tok.value)}&p=${Math.floor(Math.random() * 999999)}`;
-              const backupResp = await origFetch(backupUrl);
-              if (backupResp.ok) {
-                const backupText = await backupResp.text();
-                if (!backupText.includes(AD_SIGNIFIER)) {
-                  toast('Swarm Shield: Blocking Twitch ad...');
-                  return new Response(backupText, {
+      async function fetchBackupToken(channel, playerType) {
+        try {
+          const r = await origFetch('https://gql.twitch.tv/gql', {
+            method: 'POST',
+            headers: { 'Client-ID': CLIENT_ID, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              operationName: 'PlaybackAccessToken',
+              extensions: {
+                persistedQuery: {
+                  version: 1,
+                  sha256Hash: '0828119ded1c13477966434e15800ff57ddacf13ba1911c129dc2200705b0712'
+                }
+              },
+              variables: { isLive: true, login: channel, isVod: false, vodID: '', playerType: playerType }
+            })
+          });
+          if (!r.ok) return null;
+          const data = await r.json();
+          return data && data.data && data.data.streamPlaybackAccessToken;
+        } catch (_) { return null; }
+      }
+
+      async function getCleanBackupPlaylist(channel) {
+        const now = Date.now();
+        if (cachedBackupUrl && (now - cachedBackupAt) < 120000) {
+          try {
+            const cr = await origFetch(cachedBackupUrl);
+            if (cr.ok) {
+              const ct = await cr.text();
+              if (!hasAds(ct)) return ct;
+            }
+          } catch (_) {}
+        }
+        for (const pType of BACKUP_TYPES) {
+          const tok = await fetchBackupToken(channel, pType);
+          if (!tok || !tok.value || !tok.signature) continue;
+          const u = 'https://usher.ttvnw.net/api/channel/hls/' + encodeURIComponent(channel) +
+            '.m3u8?allow_source=true&fast_bread=true&player_backend=mediaplayer&sig=' +
+            encodeURIComponent(tok.signature) + '&token=' + encodeURIComponent(tok.value) +
+            '&p=' + Math.floor(Math.random() * 999999);
+          try {
+            const br = await origFetch(u);
+            if (!br.ok) continue;
+            const bt = await br.text();
+            if (!hasAds(bt)) {
+              cachedBackupUrl = u;
+              cachedBackupAt = now;
+              return bt;
+            }
+          } catch (_) {}
+        }
+        return null;
+      }
+
+      self.fetch = async function(input, init) {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        const resp = await origFetch.apply(this, arguments);
+
+        if (url.includes('usher.ttvnw.net/api/channel/hls/') || url.includes('.m3u8')) {
+          try {
+            const text = await resp.clone().text();
+            if (hasAds(text)) {
+              const m = url.match(/\\/hls\\/([^./?]+)/) || (self.location && self.location.pathname ? self.location.pathname.match(/^\\/([^/]+)/) : null);
+              const channel = m ? m[1].toLowerCase() : null;
+              if (channel && channel !== 'videos' && channel !== 'directory') {
+                const clean = await getCleanBackupPlaylist(channel);
+                if (clean) {
+                  notify('Swarm Shield: Blocking Twitch ad...');
+                  return new Response(clean, {
                     status: 200,
                     statusText: 'OK',
                     headers: { 'Content-Type': 'application/vnd.apple.mpegurl' }
                   });
                 }
               }
+              notify('Swarm Shield: Stripping Twitch ad segments...');
+              return new Response(stripAdSegments(text), {
+                status: resp.status,
+                statusText: resp.statusText,
+                headers: resp.headers
+              });
             }
-          }
-          // Fallback: strip ad DATERANGE tags & ad segments from current playlist
-          const cleaned = text
-            .split('\n')
-            .filter(line => !line.includes(AD_SIGNIFIER) && !line.includes('AMAZON-AD') && !line.includes('twitch-ad'))
-            .join('\n');
-          return new Response(cleaned, {
-            status: resp.status,
-            statusText: resp.statusText,
-            headers: resp.headers
-          });
+          } catch (_) {}
+        }
+        return resp;
+      };
+    })();
+  `;
+
+  window.__swarmTwNotify = toast;
+
+  // Apply directly on main window
+  try { (0, eval)(WORKER_PATCH); } catch (_) {}
+
+  // Hook window.Worker so Twitch's blob HLS worker (amazon-ivs-wasmworker) also gets patched!
+  const OrigWorker = window.Worker;
+  if (OrigWorker) {
+    const patchWorker = function(scriptURL, options) {
+      let wrapped = scriptURL;
+      try {
+        const s = typeof scriptURL === 'string' ? scriptURL : String(scriptURL || '');
+        if (s.startsWith('blob:') || s.includes('twitch') || s.includes('ttvnw') || s.includes('amazon-ivs')) {
+          const code = WORKER_PATCH + '\nimportScripts(' + JSON.stringify(s) + ');\n';
+          const blob = new Blob([code], { type: 'application/javascript' });
+          wrapped = URL.createObjectURL(blob);
         }
       } catch (_) {}
-    }
-    return resp;
-  };
+      const w = new OrigWorker(wrapped, options);
+      try {
+        w.addEventListener('message', (ev) => {
+          if (ev && ev.data && ev.data.type === '__swarm_tw_ad') {
+            toast(ev.data.msg || 'Swarm Shield: Blocking Twitch ad...');
+          }
+        });
+      } catch (_) {}
+      return w;
+    };
+    patchWorker.prototype = OrigWorker.prototype;
+    window.Worker = patchWorker;
+  }
 })();"#;
 
 pub const FORCE_DARK_APPLY_SCRIPT: &str = r#"(() => {
