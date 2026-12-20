@@ -24,7 +24,8 @@ fn search_base(engine: &str) -> &'static str {
         "google" => "https://www.google.com/search?q=",
         "brave" => "https://search.brave.com/search?q=",
         "startpage" => "https://www.startpage.com/do/search?q=",
-        _ => "https://duckduckgo.com/?q=",
+        "duckduckgo" => "https://duckduckgo.com/?q=",
+        _ => "https://www.google.com/search?q=",
     }
 }
 
@@ -744,10 +745,10 @@ async function loadState() {{
     if (hAds) hAds.textContent = (state.ads_blocked || 0).toLocaleString();
     if (hRam) hRam.textContent = state.ram_mb ? `${{state.ram_mb}} MB` : 'RTX GPU';
     const s = state.settings;
-    searchBase = s.search_engine === 'google' ? 'https://www.google.com/search?q='
+    searchBase = s.search_engine === 'duckduckgo' ? 'https://duckduckgo.com/?q='
       : s.search_engine === 'brave' ? 'https://search.brave.com/search?q='
       : s.search_engine === 'startpage' ? 'https://www.startpage.com/do/search?q='
-      : 'https://duckduckgo.com/?q=';
+      : 'https://www.google.com/search?q=';
     renderShields(s.enable_adblock);
     renderTiles(state.tiles);
     renderBookmarks(state.bookmarks);

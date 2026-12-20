@@ -58,6 +58,8 @@ pub struct BrowserSettings {
     pub theme_migrated_juicer: bool,
     pub perf_v7_migrated: bool,
     pub yt_auto_q_migrated_off: bool,
+    #[serde(default)]
+    pub search_migrated_google: bool,
     pub search_engine: String,        // "duckduckgo", "google", "brave", "startpage"
     pub home_url: String,
     pub download_dir: String,
@@ -102,7 +104,8 @@ impl Default for BrowserSettings {
             theme_migrated_juicer: true,
             perf_v7_migrated: true,
             yt_auto_q_migrated_off: true,
-            search_engine: "duckduckgo".to_string(),
+            search_migrated_google: true,
+            search_engine: "google".to_string(),
             home_url: "swarm://newtab".to_string(),
             download_dir: dl_dir,
             custom_filter_url: "https://easylist.to/easylist/easylist.txt".to_string(),
@@ -160,6 +163,12 @@ pub fn load_settings() -> BrowserSettings {
                 parsed.yt_auto_q_migrated_off = true;
                 changed = true;
             }
+            if !parsed.search_migrated_google {
+                parsed.search_engine = "google".to_string();
+                parsed.youtube_auto_max_quality = false;
+                parsed.search_migrated_google = true;
+                changed = true;
+            }
             if changed {
                 let _ = save_settings(&parsed);
             }
@@ -198,6 +207,7 @@ pub fn resolve_input_to_url(raw: &str, search_engine: &str) -> String {
         "google" => format!("https://www.google.com/search?q={encoded}"),
         "brave" => format!("https://search.brave.com/search?q={encoded}"),
         "startpage" => format!("https://www.startpage.com/do/search?q={encoded}"),
-        _ => format!("https://duckduckgo.com/?q={encoded}"),
+        "duckduckgo" => format!("https://duckduckgo.com/?q={encoded}"),
+        _ => format!("https://www.google.com/search?q={encoded}"),
     }
 }

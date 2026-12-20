@@ -647,7 +647,7 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                     let engine = st
                         .as_ref()
                         .map(|s| s.settings.search_engine.clone())
-                        .unwrap_or_else(|| "duckduckgo".to_string());
+                        .unwrap_or_else(|| "google".to_string());
                     let home = st
                         .as_ref()
                         .map(|s| swarm_home::home_http_url(s.port, &s.token))
@@ -1092,6 +1092,9 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 }
                 if let Some(v) = json_body.get("enable_sponsorblock").and_then(|x| x.as_bool()) {
                     st.settings.enable_sponsorblock = v;
+                }
+                if let Some(v) = json_body.get("youtube_auto_max_quality").and_then(|x| x.as_bool()) {
+                    st.settings.youtube_auto_max_quality = v;
                 }
                 if let Some(v) = json_body.get("enable_twitch_autoclaim").and_then(|x| x.as_bool()) {
                     st.settings.enable_twitch_autoclaim = v;
