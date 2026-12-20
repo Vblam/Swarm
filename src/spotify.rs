@@ -42,7 +42,7 @@ pub fn resolve_spotify_to_query(raw: &str) -> Result<String, String> {
     let url = normalize_spotify_url(raw).ok_or_else(|| "Unsupported Spotify link".to_string())?;
     let oembed_url = format!("https://open.spotify.com/oembed?url={}", urlencoding(&url));
     let resp = ureq::get(&oembed_url)
-        .set("User-Agent", "SwarmBrowser/0.9.3")
+        .set("User-Agent", concat!("SwarmBrowser/", env!("CARGO_PKG_VERSION")))
         .timeout(std::time::Duration::from_secs(6))
         .call()
         .map_err(|e| format!("Spotify lookup failed: {e}"))?;

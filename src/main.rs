@@ -2165,7 +2165,7 @@ fn main() {
     let cef_log = data_dir().join("cef_debug.log");
 
     log_startup(&format!(
-        "=== Swarm v0.9.2 starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===",
+        "=== Swarm v{} starting | api_port={} | exe_dir={} | has_libcef={} | has_locales={} ===", env!("CARGO_PKG_VERSION"),
         api_port,
         base_dir.display(),
         base_dir.join("libcef.dll").exists(),
