@@ -380,7 +380,6 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
       <button class="addr-mini-btn" id="copyUrlBtn" type="button" title="Copy clean URL (strips tracking params)">📋</button>
     </form>
     <button class="btn" id="pipBtn" title="Picture-in-Picture (Alt+P)">⧉</button>
-    <button class="btn" id="musicBtn" title="Swarm Music (audio-first Music Mode)">♪</button>
     <button class="btn" id="volBtn" title="Volume Booster (0-300%)">🔊</button>
     <button class="btn" id="darkBtn" title="Force Dark Mode for this site (Ctrl+Shift+D)">🌙</button>
     <button class="btn" id="bmBtn" title="Bookmark current tab (Ctrl+D)">★</button>
@@ -841,7 +840,6 @@ window.__swarmFocusAddr = () => {{
 document.getElementById('newTabBtn').onclick = () => api('POST', '/api/tabs/new', {{}}).then(refresh);
 document.getElementById('tabsRow').ondblclick = (e) => {{ if (e.target.id === 'tabsRow') api('POST', '/api/tabs/new', {{}}).then(refresh); }};
 document.getElementById('pipBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'pip' }});
-document.getElementById('musicBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'music' }});
 document.getElementById('backBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'back' }});
 document.getElementById('fwdBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'forward' }});
 document.getElementById('reloadBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'reload' }});
