@@ -38,7 +38,7 @@ mod imp {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow,
         GetClientRect, GetWindowLongW, GetWindowRect, IsIconic, LoadCursorW, LoadImageW,
-        MoveWindow, RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowLongW,
+        RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowLongW,
         SetWindowPos, SetWindowsHookExW, ShowWindow, CW_USEDEFAULT, GWL_STYLE, HHOOK,
         HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE,
         LR_LOADFROMFILE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,

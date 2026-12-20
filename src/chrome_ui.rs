@@ -1365,7 +1365,7 @@ document.addEventListener('keydown', (e) => {{
 refresh();
 setInterval(() => {{
   if (!document.hidden) refresh();
-}}, 600);
+}}, 1500);
 document.addEventListener('visibilitychange', () => {{
   if (!document.hidden) refresh();
 }});

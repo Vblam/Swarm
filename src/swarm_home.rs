@@ -1,6 +1,4 @@
 use crate::settings::{data_dir, BrowserSettings};
-use std::fs;
-use std::path::PathBuf;
 
 fn theme_accent(theme: &str) -> (&'static str, &'static str) {
     match theme {

@@ -280,6 +280,7 @@ fn spawn_sleeping_tab_on_ui(rt: &SharedRuntime, url: String, title: String) {
 
 fn wake_tab_on_ui(rt: &SharedRuntime, id: u64) {
     let parent_hwnd = rt.registry.lock().ok().map(|r| r.parent_hwnd).unwrap_or(0);
+    notify_chrome_refresh(rt);
     if parent_hwnd == 0 {
         return;
     }
@@ -390,6 +391,21 @@ fn sweep_idle_tabs_on_ui(rt: &SharedRuntime, force_game_mode: bool) {
     };
     for tid in to_sleep {
         sleep_tab_on_ui(rt, tid);
+    }
+}
+
+fn notify_chrome_refresh(rt: &SharedRuntime) {
+    let chrome = rt
+        .registry
+        .lock()
+        .ok()
+        .and_then(|r| r.chrome_browser.clone());
+    if let Some(cb) = chrome {
+        if let Some(frame) = cb.main_frame() {
+            let js = CefString::from("if(typeof refresh==='function')refresh();");
+            let u = CefString::from("swarm://refresh.js");
+            frame.execute_java_script(Some(&js), Some(&u), 0);
+        }
     }
 }
 
@@ -1745,6 +1761,7 @@ wrap_life_span_handler! {
             } else {
                 win_host::hide_hwnd(hwnd);
             }
+            notify_chrome_refresh(&self.rt);
         }
 
         fn on_before_popup(
