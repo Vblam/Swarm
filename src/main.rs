@@ -22,6 +22,7 @@ mod newtab_tiles;
 mod privacy;
 mod session;
 mod settings;
+mod spotify;
 mod stats;
 mod swarm_home;
 mod updater;
@@ -55,6 +56,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 const SEVENTV_SCRIPT: &str = include_str!("../assets/seventv_inject.js");
+const SWARM_MUSIC_SCRIPT: &str = include_str!("../assets/swarm_music_inject.js");
 
 #[inline]
 fn cef_hwnd_to_isize(h: cef::sys::cef_window_handle_t) -> isize {
@@ -1581,6 +1583,11 @@ wrap_load_handler! {
                 let ysk_cs = CefString::from(privacy::YOUTUBE_SHORTCUTS_FIX_SCRIPT);
                 let ysk_url = CefString::from("swarm://yt_shortcuts.js");
                 frame.execute_java_script(Some(&ysk_cs), Some(&ysk_url), 0);
+            }
+            if url.contains("youtube.com") {
+                let sm_cs = CefString::from(SWARM_MUSIC_SCRIPT);
+                let sm_url = CefString::from("swarm://swarm_music.js");
+                frame.execute_java_script(Some(&sm_cs), Some(&sm_url), 0);
             }
             if settings.youtube_auto_max_quality && url.contains("youtube.com") {
                 let q_cs = CefString::from(privacy::YOUTUBE_AUTO_QUALITY_SCRIPT);

@@ -652,8 +652,14 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                         .as_ref()
                         .map(|s| swarm_home::home_http_url(s.port, &s.token))
                         .unwrap_or_default();
-                    let u = resolve_input_to_url(raw, &engine);
-                    if u.starts_with("swarm://") { home } else { u }
+                    if raw.eq_ignore_ascii_case("swarm://music") {
+                        "https://www.youtube.com/channel/UC-9-kyTW8ZkZNDHQJ6FgpwQ#swarm-music".to_string()
+                    } else if crate::spotify::is_spotify_link(raw) {
+                        crate::spotify::resolve_spotify_to_music_url(raw)
+                    } else {
+                        let u = resolve_input_to_url(raw, &engine);
+                        if u.starts_with("swarm://") { home } else { u }
+                    }
                 };
                 dispatch_ui(&state, UiCommand::NavigateActive { url: resolved });
             }
@@ -680,6 +686,22 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 "shields" => dispatch_ui(&state, UiCommand::NewTab { url: Some(format!("{home_url}#shields")), activate: true }),
                 "downloads" => dispatch_ui(&state, UiCommand::NewTab { url: Some(format!("{home_url}#downloads")), activate: true }),
                 "pip" => dispatch_ui(&state, UiCommand::TogglePiP),
+                "music" => {
+                    let existing = state.lock().ok().and_then(|st| {
+                        st.tabs.iter().find(|t| {
+                            t.url.contains("#swarm-music")
+                                || t.url.contains("UC-9-kyTW8ZkZNDHQJ6FgpwQ")
+                        }).map(|t| t.id)
+                    });
+                    if let Some(id) = existing {
+                        dispatch_ui(&state, UiCommand::SwitchTab { id });
+                    } else {
+                        dispatch_ui(&state, UiCommand::NewTab {
+                            url: Some("https://www.youtube.com/channel/UC-9-kyTW8ZkZNDHQJ6FgpwQ#swarm-music".to_string()),
+                            activate: true,
+                        });
+                    }
+                }
                 "zoom_reset" => dispatch_ui(&state, UiCommand::ZoomReset),
                 "reopen_closed" => dispatch_ui(&state, UiCommand::ReopenClosedTab),
                 _ => {}
