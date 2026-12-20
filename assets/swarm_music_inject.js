@@ -26,13 +26,15 @@
     oled:    { name: "OLED",    bg: "#000000", surface: "#070709", card: "#111115", accent: "#a855f7", accent2: "#e879f9", text: "#fafafa", muted: "#8e8e98" },
   };
 
-  const DJ_FALLBACK_MIXES = [
-    "phonk hype gym mix",
-    "late night chill rnb vibes",
-    "synthwave gaming focus mix",
-    "2010s throwback hip hop hits",
-    "indie electronic mix 2026",
+  const VIBES = [
+    { key: "foryou", label: "✦ For You", queries: ["trending music official audio", "best new rap electronic hits", "viral music mix 2026", "late night hip hop vibes", "indie electronic mix"] },
+    { key: "hype", label: "⚡ Hype", queries: ["phonk drift gym banger", "high energy trap rap workout", "hard drill rap mix", "electronic rave bass drop", "hype gaming montage music"] },
+    { key: "chill", label: "🌙 Chill", queries: ["late night chill rnb audio", "smooth lo-fi hip hop beats", "dreamy indie chill vibes", "neo soul relaxing playlist", "midnight drive chill music"] },
+    { key: "focus", label: "🎧 Focus", queries: ["synthwave coding focus mix", "deep house melodic instrumental", "ambient electronic flow state", "chill instrumental hip hop", "cyberpunk darksynth background"] },
+    { key: "throwback", label: "📼 Throwback", queries: ["2010s hip hop classics", "2000s rap bangers mix", "classic pop throwback hits", "90s hip hop golden era", "2000s alt rock anthems"] },
+    { key: "random", label: "🎲 Random", queries: ["underrated indie banger audio", "afrobeats summer vibes", "japanese city pop classic", "uk garage dance track", "latin reggaeton hits", "funk soul groove classic"] },
   ];
+  const DJ_SUFFIXES = ["official audio", "mix", "radio", "type vibe", "best songs", "similar artists", "playlist"];
 
   const getStore = (k, def) => {
     try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : def; } catch { return def; }
@@ -66,6 +68,9 @@
   let currentTheme = getStore("swarm_music_theme", "juicer");
   let showVideo = getStore("swarm_music_show_video", false);
   let savedVolume = getStore("swarm_music_volume", 1);
+  let currentVibe = getStore("swarm_music_vibe", "foryou");
+  let lastDjArtist = getStore("swarm_music_last_dj_artist", "");
+  let djAutoplayStarted = 0;
   let lastStyleKey = "";
   let lastTrackId = "";
   let lastTrackTitle = "";
@@ -313,21 +318,100 @@
     }
   }
 
-  function triggerDjX() {
-    const artists = getStore("swarm_music_artists", {});
-    const ranked = Object.entries(artists)
-      .filter(([, score]) => score > 0)
-      .sort((a, b) => b[1] - a[1]);
+  function getVibeObj(key) {
+    return VIBES.find((v) => v.key === key) || VIBES[0];
+  }
 
+  function triggerDjX(forcedVibeKey) {
+    const vibeKey = forcedVibeKey || currentVibe || "foryou";
+    currentVibe = vibeKey;
+    setStore("swarm_music_vibe", vibeKey);
+    if (refs.vibeBtn) refs.vibeBtn.textContent = getVibeObj(vibeKey).label;
+
+    const vibe = getVibeObj(vibeKey);
     let query = "";
-    if (ranked.length > 0) {
-      const pool = ranked.slice(0, Math.min(5, ranked.length));
-      const pick = pool[Math.floor(Math.random() * pool.length)][0];
-      query = `${pick} mix radio`;
-    } else {
-      query = DJ_FALLBACK_MIXES[Math.floor(Math.random() * DJ_FALLBACK_MIXES.length)];
+
+    const useHistory = vibeKey === "foryou" && Math.random() < 0.6;
+    if (useHistory) {
+      const artists = getStore("swarm_music_artists", {});
+      let ranked = Object.entries(artists)
+        .filter(([, score]) => score > 0)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 12);
+      if (ranked.length > 1) {
+        const filtered = ranked.filter(([name]) => name !== lastDjArtist);
+        if (filtered.length > 0) ranked = filtered;
+      }
+      if (ranked.length > 0) {
+        const pick = ranked[Math.floor(Math.random() * ranked.length)][0];
+        lastDjArtist = pick;
+        setStore("swarm_music_last_dj_artist", pick);
+        const suffix = DJ_SUFFIXES[Math.floor(Math.random() * DJ_SUFFIXES.length)];
+        query = `${pick} ${suffix}`;
+      }
     }
+
+    if (!query) {
+      query = vibe.queries[Math.floor(Math.random() * vibe.queries.length)];
+    }
+
+    try {
+      sessionStorage.setItem("swarm_dj_autoplay", "1");
+      sessionStorage.setItem("swarm_dj_autoplay_ts", String(Date.now()));
+    } catch {}
+    djAutoplayStarted = Date.now();
     location.href = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}#swarm-music`;
+  }
+
+  function cycleVibe() {
+    const idx = VIBES.findIndex((v) => v.key === currentVibe);
+    const next = VIBES[(idx + 1) % VIBES.length];
+    triggerDjX(next.key);
+  }
+
+  function tryDjAutoplay() {
+    let flag = false;
+    let ts = 0;
+    try {
+      flag = sessionStorage.getItem("swarm_dj_autoplay") === "1";
+      ts = Number(sessionStorage.getItem("swarm_dj_autoplay_ts") || "0");
+    } catch {}
+    if (!flag) return;
+    if (ts > 0 && Date.now() - ts > 15000) {
+      try { sessionStorage.removeItem("swarm_dj_autoplay"); } catch {}
+      return;
+    }
+    if (location.pathname === "/watch") {
+      try { sessionStorage.removeItem("swarm_dj_autoplay"); } catch {}
+      const v = document.querySelector("video");
+      if (v && v.paused) v.play().catch(() => {});
+      return;
+    }
+    if (location.pathname !== "/results") return;
+
+    const links = Array.from(document.querySelectorAll("ytd-video-renderer a#video-title"))
+      .filter((a) => {
+        const href = a.getAttribute("href") || "";
+        return href.includes("/watch?v=") && !href.includes("/shorts/");
+      });
+    if (links.length === 0) return;
+
+    const recentIds = new Set(getStore("swarm_music_recent", []).slice(0, 12).map((x) => x.id));
+    let candidates = links.slice(0, Math.min(12, links.length)).filter((a) => {
+      const m = (a.getAttribute("href") || "").match(/[?&]v=([^&]+)/);
+      return m && !recentIds.has(m[1]);
+    });
+    if (candidates.length === 0) candidates = links.slice(0, Math.min(10, links.length));
+
+    const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+    const rawHref = chosen.getAttribute("href") || "";
+    const match = rawHref.match(/[?&]v=([^&]+)/);
+    try { sessionStorage.removeItem("swarm_dj_autoplay"); } catch {}
+    if (match && match[1]) {
+      location.href = `https://www.youtube.com/watch?v=${match[1]}#swarm-music`;
+    } else {
+      chosen.click();
+    }
   }
 
   async function handleSpotifyPaste(raw) {
@@ -421,7 +505,7 @@
       el("button", { class: "swm-nav", text: "⌂  Home", onclick: () => { location.href = MUSIC_HOME_URL; } }),
       el("button", { class: "swm-nav", text: "♪  Charts", onclick: () => { location.href = "https://www.youtube.com/results?search_query=top+music+hits+playlist#swarm-music"; } }),
       el("button", { class: "swm-nav", text: "♥  Liked Music", onclick: () => { location.href = "https://www.youtube.com/playlist?list=LL#swarm-music"; } }),
-      el("button", { class: "swm-nav dj", text: "✦  DJ X (For You)", onclick: triggerDjX }),
+      el("button", { class: "swm-nav dj", text: "✦  DJ X (For You)", onclick: () => triggerDjX() }),
       el("div", { class: "swm-section" }, [
         el("div", { class: "swm-label", text: "Spotify Redirect" }),
         spInput,
@@ -501,6 +585,13 @@
       },
     });
 
+    refs.vibeBtn = el("button", {
+      class: "swm-pill active",
+      title: "Switch music vibe & instantly play a fresh track",
+      text: getVibeObj(currentVibe).label,
+      onclick: cycleVibe,
+    });
+
     const player = el("footer", { id: "swarm-m-player" }, [
       el("div", { class: "swm-now" }, [
         refs.art,
@@ -536,6 +627,7 @@
         el("div", { class: "swm-seek-row" }, [refs.cur, refs.seek, refs.dur]),
       ]),
       el("div", { class: "swm-right" }, [
+        refs.vibeBtn,
         refs.vidBtn,
         el("button", {
           class: "swm-ctrl",
@@ -570,6 +662,7 @@
     if (!uiBuilt) buildUi();
     applyTheme(currentTheme, false);
     mountStageIfNeeded();
+    tryDjAutoplay();
 
     const meta = getTrackMeta();
     if (meta.vid && meta.vid !== lastTrackId) {
