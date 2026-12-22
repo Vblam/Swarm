@@ -19,7 +19,6 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     cmd.append_switch(Some(&CefString::from("enable-gpu-compositing")));
     cmd.append_switch(Some(&CefString::from("enable-oop-rasterization")));
     cmd.append_switch(Some(&CefString::from("enable-zero-copy")));
-    cmd.append_switch(Some(&CefString::from("enable-gpu-memory-buffer-video-frames")));
     cmd.append_switch(Some(&CefString::from("enable-accelerated-2d-canvas")));
     cmd.append_switch(Some(&CefString::from("enable-smooth-scrolling")));
     cmd.append_switch_with_value(Some(&CefString::from("use-angle")), Some(&CefString::from(angle)));

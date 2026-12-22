@@ -366,18 +366,34 @@ impl AdblockEngine {
     injectCss();
     sweepNode(document);
     startYouTubeSkipper();
+    let pendingNodes = [];
+    let sweepScheduled = false;
+    const flushSweep = () => {{
+      sweepScheduled = false;
+      const batch = pendingNodes;
+      pendingNodes = [];
+      for (const n of batch) {{
+        if (!n.isConnected) continue;
+        sweepNode(n);
+      }}
+    }};
     const obs = new MutationObserver(mutations => {{
       if (!adblockEnabled) return;
       for (const m of mutations) {{
         for (const n of m.addedNodes) {{
           if (n.nodeType !== 1) continue;
-          if ((n.tagName === 'SCRIPT' || n.tagName === 'IFRAME' || n.tagName === 'IMG') && isBlocked(n.getAttribute && n.getAttribute('src'))) {{
+          const tag = n.tagName;
+          if ((tag === 'SCRIPT' || tag === 'IFRAME' || tag === 'IMG') && isBlocked(n.getAttribute && n.getAttribute('src'))) {{
             n.remove();
             reportHit(1);
-          }} else {{
-            sweepNode(n);
+          }} else if (n.firstElementChild) {{
+            pendingNodes.push(n);
           }}
         }}
+      }}
+      if (pendingNodes.length > 0 && !sweepScheduled) {{
+        sweepScheduled = true;
+        requestAnimationFrame(flushSweep);
       }}
     }});
     obs.observe(document.documentElement, {{ childList: true, subtree: true }});

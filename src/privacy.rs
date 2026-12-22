@@ -500,29 +500,6 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
         } catch (_) {}
       }
 
-      function stripAdSegments(text) {
-        const lines = text.split('\\n');
-        const out = [];
-        let skipNext = false;
-        for (let i = 0; i < lines.length; i++) {
-          const line = lines[i];
-          const isAdMeta = line.includes(AD_SIGNIFIER) || line.includes('twitch-stitched-ad') || line.includes('AMAZON-AD') || line.includes('twitch-ad');
-          if (isAdMeta) {
-            if (line.startsWith('#EXTINF')) skipNext = true;
-            continue;
-          }
-          if (line.startsWith('#EXTINF') && (i + 1 < lines.length) && (lines[i + 1].includes('stitched-ad') || lines[i + 1].includes('/ad/'))) {
-            skipNext = true;
-            continue;
-          }
-          if (skipNext && !line.startsWith('#')) {
-            skipNext = false;
-            continue;
-          }
-          out.push(line);
-        }
-        return out.join('\\n');
-      }
 
       function hasAds(text) {
         return text && (text.includes(AD_SIGNIFIER) || text.includes('twitch-stitched-ad') || text.includes('AMAZON-AD') || text.includes('X-TV-TWITCH-AD-URL'));
@@ -586,7 +563,7 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
         const url = typeof input === 'string' ? input : (input && input.url) || '';
         const resp = await origFetch.apply(this, arguments);
 
-        if (url.includes('usher.ttvnw.net/api/channel/hls/') || url.includes('.m3u8')) {
+        if (url.includes('usher.ttvnw.net/api/channel/hls/')) {
           try {
             const text = await resp.clone().text();
             if (hasAds(text)) {
@@ -603,12 +580,8 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
                   });
                 }
               }
-              notify('Swarm Shield: Stripping Twitch ad segments...');
-              return new Response(stripAdSegments(text), {
-                status: resp.status,
-                statusText: resp.statusText,
-                headers: resp.headers
-              });
+              // Return untouched playlist instead of ripping live segments (ripping breaks MSE timestamps -> Error #3000)
+              return resp;
             }
           } catch (_) {}
         }
@@ -648,6 +621,24 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
     patchWorker.prototype = OrigWorker.prototype;
     window.Worker = patchWorker;
   }
+
+  // Gentle auto-recovery if Twitch ever hits Error #3000 (10s cooldown so it never loops)
+  let lastErrReload = 0;
+  setInterval(() => {
+    if (document.hidden) return;
+    const overlay = document.querySelector('.video-player__overlay, [data-a-target="player-overlay-content-gate"]');
+    if (!overlay || !(overlay.textContent || '').includes('Error #3000')) return;
+    const now = Date.now();
+    if (now - lastErrReload < 10000) return;
+    const btn = Array.from(overlay.querySelectorAll('button')).find(
+      (b) => (b.textContent || '').includes('Reload Player')
+    );
+    if (btn) {
+      lastErrReload = now;
+      toast('Swarm: Recovering player (Error #3000)...');
+      btn.click();
+    }
+  }, 2000);
 })();"#;
 
 pub const FORCE_DARK_APPLY_SCRIPT: &str = r#"(() => {
@@ -851,8 +842,10 @@ pub const AUDIO_DETECT_SCRIPT: &str = r#"(() => {
 
   const MARK = '\u200B\u200C';
   let lastPlaying = false;
+  let scheduled = false;
 
   const check = () => {
+    scheduled = false;
     const media = document.querySelectorAll('video, audio');
     let playing = false;
     for (const el of media) {
@@ -868,7 +861,17 @@ pub const AUDIO_DETECT_SCRIPT: &str = r#"(() => {
     }
   };
 
-  setInterval(check, 650);
+  const scheduleCheck = () => {
+    if (scheduled) return;
+    scheduled = true;
+    setTimeout(check, 120);
+  };
+
+  // Event-driven detection (~0 CPU on idle pages instead of 650ms polling everywhere)
+  for (const ev of ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied']) {
+    document.addEventListener(ev, scheduleCheck, true);
+  }
+  setInterval(() => { if (lastPlaying) check(); }, 2500);
 })();"#;
 
 pub const VIDEO_KEYS_SCRIPT: &str = r#"(() => {
