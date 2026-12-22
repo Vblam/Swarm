@@ -3,7 +3,7 @@
 
 #define MyAppName "Swarm"
 #ifndef MyAppVersion
-#define MyAppVersion "0.9.11"
+#define MyAppVersion "0.9.12"
 #endif
 #define MyAppPublisher "Swarm Browser"
 #define MyAppExeName "swarm.exe"

@@ -906,6 +906,36 @@ pub const VIDEO_KEYS_SCRIPT: &str = r#"(() => {
     return vids[0];
   };
 
+  // Prevent Alt+Tab focus return from accidentally triggering Twitch Theatre Mode (Alt+T) or collapsing chat
+  let lastTwitchFocusAt = 0;
+  const markTwitchFocus = () => {
+    lastTwitchFocusAt = Date.now();
+    const host = (location.hostname || '').toLowerCase();
+    if (!host.includes('twitch.tv')) return;
+    const ae = document.activeElement;
+    if (ae && ae.matches && ae.matches('[data-a-target="player-theatre-mode-button"], [data-a-target="right-column__toggle-collapse-btn"]')) {
+      try { ae.blur(); } catch (_) {}
+    }
+  };
+  window.addEventListener('focus', markTwitchFocus, true);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) markTwitchFocus(); }, true);
+
+  document.addEventListener('keydown', (e) => {
+    const host = (location.hostname || '').toLowerCase();
+    if (host.includes('twitch.tv')) {
+      const k = (e.key || '').toLowerCase();
+      if (e.altKey && k === 'tab') {
+        e.stopPropagation();
+        return;
+      }
+      if ((Date.now() - lastTwitchFocusAt) < 450 && (e.altKey && (k === 't' || k === 'r') || k === 'alt')) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+    }
+  }, true);
+
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     if (isTyping(e.target) || isTyping(document.activeElement)) return;

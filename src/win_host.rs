@@ -135,6 +135,8 @@ mod imp {
                     0x30 => Some(UiCommand::ZoomReset),                // Ctrl+0
                     _ => None,
                 }
+            } else if alt && !ctrl && vk == VK_TAB {
+                return CallNextHookEx(hook, code, wparam, lparam);
             } else if alt && !ctrl {
                 match vk {
                     x if x == VK_LEFT => Some(UiCommand::GoBack),
