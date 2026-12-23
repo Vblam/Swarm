@@ -607,6 +607,14 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
 
       self.fetch = async function(input, init) {
         const url = typeof input === 'string' ? input : (input && input.url) || '';
+        if (url.includes('gql.twitch.tv/gql') && init && typeof init.body === 'string' && init.body.includes('PlaybackAccessToken') && init.body.includes('"embed"')) {
+          try {
+            const nextInit = Object.assign({}, init, {
+              body: init.body.replace(/"playerType"\s*:\s*"embed"/g, '"playerType":"autoplay"')
+            });
+            return origFetch.call(this, input, nextInit);
+          } catch (_) {}
+        }
         const resp = await origFetch.apply(this, arguments);
 
         if (url.includes('usher.ttvnw.net/api/channel/hls/')) {
@@ -616,7 +624,7 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
           return resp;
         }
 
-        if (url.includes('.hls.ttvnw.net/v1/playlist/')) {
+        if (url.includes('.hls.ttvnw.net/v1/playlist/') || (url.includes('ttvnw.net') && url.includes('.m3u8') && !url.includes('usher.ttvnw.net'))) {
           try {
             const text = await resp.clone().text();
             if (text.includes('#EXTINF') && hasAds(text)) {
