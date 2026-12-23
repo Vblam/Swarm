@@ -485,7 +485,7 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
       self.__swarmTwWorkerPatched = true;
       const AD_SIGNIFIER = 'stitched-ad';
       const CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko';
-      const BACKUP_TYPES = ['embed', 'autoplay', 'thunderdome', 'picture-by-picture'];
+      const BACKUP_TYPES = ['autoplay', 'thunderdome', 'picture-by-picture', 'pop_embed', 'embed'];
       const origFetch = self.fetch;
       let cachedBackupUrl = null;
       let cachedBackupAt = 0;
@@ -567,7 +567,7 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
           try {
             const text = await resp.clone().text();
             if (hasAds(text)) {
-              const m = url.match(/\\/hls\\/([^./?]+)/) || (self.location && self.location.pathname ? self.location.pathname.match(/^\\/([^/]+)/) : null);
+              const m = url.match(/\\/hls\\/([^./?]+)/) || (self.location && self.location.search ? self.location.search.match(/[?&]channel=([^&]+)/i) : null) || (self.location && self.location.pathname ? self.location.pathname.match(/^\\/([^/]+)/) : null);
               const channel = m ? m[1].toLowerCase() : null;
               if (channel && channel !== 'videos' && channel !== 'directory') {
                 const clean = await getCleanBackupPlaylist(channel);
