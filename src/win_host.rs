@@ -143,6 +143,7 @@ mod imp {
                     x if x == VK_RIGHT => Some(UiCommand::GoForward),
                     0x44 => Some(UiCommand::FocusAddressBar), // Alt+D
                     0x50 => Some(UiCommand::TogglePiP),       // Alt+P
+                    0x43 => Some(UiCommand::ToggleCalc),      // Alt+C
                     _ => None,
                 }
             } else if !ctrl && !alt && vk == VK_F5 {

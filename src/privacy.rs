@@ -487,7 +487,8 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
       const CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko';
       const BACKUP_TYPES = ['autoplay', 'thunderdome', 'picture-by-picture', 'pop_embed', 'embed'];
       const origFetch = self.fetch;
-      let cachedBackupUrl = null;
+      let currentChannel = null;
+      let cachedBackupMediaUrl = null;
       let cachedBackupAt = 0;
 
       function notify(msg) {
@@ -500,9 +501,49 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
         } catch (_) {}
       }
 
-
       function hasAds(text) {
-        return text && (text.includes(AD_SIGNIFIER) || text.includes('twitch-stitched-ad') || text.includes('AMAZON-AD') || text.includes('X-TV-TWITCH-AD-URL'));
+        if (!text) return false;
+        return (
+          text.includes(AD_SIGNIFIER) ||
+          text.includes('twitch-stitched-ad') ||
+          text.includes('AMAZON-AD') ||
+          text.includes('X-TV-TWITCH-AD-URL') ||
+          text.includes('stitched')
+        );
+      }
+
+      function extractChannel(url) {
+        if (url) {
+          const mu = url.match(/\\/hls\\/([^./?]+)/);
+          if (mu) return mu[1].toLowerCase();
+        }
+        try {
+          if (self.location && self.location.search) {
+            const ms = self.location.search.match(/[?&]channel=([^&]+)/i);
+            if (ms) return decodeURIComponent(ms[1]).toLowerCase();
+          }
+          if (self.location && self.location.pathname) {
+            const mp = self.location.pathname.match(/^\\/([^/]+)/);
+            if (mp && mp[1] !== 'videos' && mp[1] !== 'directory' && mp[1] !== 'embed') {
+              return mp[1].toLowerCase();
+            }
+          }
+        } catch (_) {}
+        return null;
+      }
+
+      function pickBackupMediaUrl(masterText) {
+        if (!masterText) return null;
+        const lines = masterText.split(/\\r?\\n/);
+        const urls = [];
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i].trim();
+          if (line.startsWith('http://') || line.startsWith('https://')) {
+            urls.push(line);
+          }
+        }
+        // Prefer first (highest/source) or second variant
+        return urls.length > 0 ? urls[0] : null;
       }
 
       async function fetchBackupToken(channel, playerType) {
@@ -527,32 +568,37 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
         } catch (_) { return null; }
       }
 
-      async function getCleanBackupPlaylist(channel) {
+      async function getCleanBackupMediaPlaylist(channel) {
         const now = Date.now();
-        if (cachedBackupUrl && (now - cachedBackupAt) < 120000) {
+        if (cachedBackupMediaUrl && (now - cachedBackupAt) < 25000) {
           try {
-            const cr = await origFetch(cachedBackupUrl);
+            const cr = await origFetch(cachedBackupMediaUrl);
             if (cr.ok) {
               const ct = await cr.text();
-              if (!hasAds(ct)) return ct;
+              if (ct.includes('#EXTINF') && !hasAds(ct)) return ct;
             }
           } catch (_) {}
         }
         for (const pType of BACKUP_TYPES) {
           const tok = await fetchBackupToken(channel, pType);
           if (!tok || !tok.value || !tok.signature) continue;
-          const u = 'https://usher.ttvnw.net/api/channel/hls/' + encodeURIComponent(channel) +
+          const masterUrl = 'https://usher.ttvnw.net/api/channel/hls/' + encodeURIComponent(channel) +
             '.m3u8?allow_source=true&fast_bread=true&player_backend=mediaplayer&sig=' +
             encodeURIComponent(tok.signature) + '&token=' + encodeURIComponent(tok.value) +
             '&p=' + Math.floor(Math.random() * 999999);
           try {
-            const br = await origFetch(u);
-            if (!br.ok) continue;
-            const bt = await br.text();
-            if (!hasAds(bt)) {
-              cachedBackupUrl = u;
+            const mr = await origFetch(masterUrl);
+            if (!mr.ok) continue;
+            const mt = await mr.text();
+            const mediaUrl = pickBackupMediaUrl(mt);
+            if (!mediaUrl) continue;
+            const vr = await origFetch(mediaUrl);
+            if (!vr.ok) continue;
+            const vt = await vr.text();
+            if (vt.includes('#EXTINF') && !hasAds(vt)) {
+              cachedBackupMediaUrl = mediaUrl;
               cachedBackupAt = now;
-              return bt;
+              return vt;
             }
           } catch (_) {}
         }
@@ -564,23 +610,29 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
         const resp = await origFetch.apply(this, arguments);
 
         if (url.includes('usher.ttvnw.net/api/channel/hls/')) {
+          const ch = extractChannel(url);
+          if (ch) currentChannel = ch;
+          // Never swap master playlist with a different format; ad segments live in media playlists.
+          return resp;
+        }
+
+        if (url.includes('.hls.ttvnw.net/v1/playlist/')) {
           try {
             const text = await resp.clone().text();
-            if (hasAds(text)) {
-              const m = url.match(/\\/hls\\/([^./?]+)/) || (self.location && self.location.search ? self.location.search.match(/[?&]channel=([^&]+)/i) : null) || (self.location && self.location.pathname ? self.location.pathname.match(/^\\/([^/]+)/) : null);
-              const channel = m ? m[1].toLowerCase() : null;
-              if (channel && channel !== 'videos' && channel !== 'directory') {
-                const clean = await getCleanBackupPlaylist(channel);
-                if (clean) {
+            if (text.includes('#EXTINF') && hasAds(text)) {
+              const channel = currentChannel || extractChannel('');
+              if (channel) {
+                const cleanMedia = await getCleanBackupMediaPlaylist(channel);
+                if (cleanMedia) {
                   notify('Swarm Shield: Blocking Twitch ad...');
-                  return new Response(clean, {
+                  return new Response(cleanMedia, {
                     status: 200,
                     statusText: 'OK',
                     headers: { 'Content-Type': 'application/vnd.apple.mpegurl' }
                   });
                 }
               }
-              // Return untouched playlist instead of ripping live segments (ripping breaks MSE timestamps -> Error #3000)
+              // All backups had ads; return untouched playlist to avoid Error #3000 decode crash
               return resp;
             }
           } catch (_) {}
@@ -1111,4 +1163,130 @@ pub const YOUTUBE_SHORTCUTS_FIX_SCRIPT: &str = r#"(() => {
       }
     }
   }, true);
+})();"#;
+
+pub const MINI_CALCULATOR_SCRIPT: &str = r#"(() => {
+  const existing = document.getElementById('__swarm_mini_calc');
+  if (existing) {
+    if (existing.style.display === 'none') {
+      existing.style.display = 'flex';
+      const inp = existing.querySelector('input');
+      if (inp) { inp.focus(); inp.select(); }
+    } else {
+      existing.remove();
+    }
+    return;
+  }
+
+  const safeEval = (expr) => {
+    const cleaned = String(expr || '')
+      .replace(/\s+/g, '')
+      .replace(/,/g, '')
+      .replace(/\^/g, '**')
+      .replace(/×/g, '*')
+      .replace(/÷/g, '/');
+    if (!cleaned) return '';
+    if (!/^[0-9+\-*/().%]+$/.test(cleaned)) return '';
+    try {
+      const val = Function('"use strict";return (' + cleaned + ')')();
+      if (typeof val !== 'number' || !Number.isFinite(val)) return '';
+      return String(Math.round(val * 1e10) / 1e10);
+    } catch (_) {
+      return '';
+    }
+  };
+
+  const wrap = document.createElement('div');
+  wrap.id = '__swarm_mini_calc';
+  wrap.style.cssText = 'position:fixed;top:64px;right:24px;z-index:2147483647;width:270px;display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:rgba(12,15,24,0.88);backdrop-filter:blur(14px);color:#f3f4f6;border:1px solid rgba(145,70,255,0.45);box-shadow:0 18px 42px rgba(0,0,0,0.62);font:500 13px "Segoe UI",system-ui,sans-serif;user-select:none;';
+
+  const hdr = document.createElement('div');
+  hdr.style.cssText = 'display:flex;align-items:center;justify-content:space-between;cursor:grab;padding-bottom:4px;border-bottom:1px solid rgba(255,255,255,0.09);';
+  hdr.innerHTML = '<span style="font-size:12px;font-weight:700;letter-spacing:.2px;color:#c4b5fd;">Swarm Calc <span style="font-weight:500;color:#64748b;">(Alt+C)</span></span><button data-act="close" title="Close (Esc)" style="background:transparent;border:0;color:#94a3b8;cursor:pointer;font-size:14px;padding:0 4px;">✕</button>';
+
+  const inp = document.createElement('input');
+  inp.type = 'text';
+  inp.placeholder = 'e.g. (120 * 1.14) / 3';
+  inp.autocomplete = 'off';
+  inp.spellcheck = false;
+  inp.style.cssText = 'width:100%;box-sizing:border-box;background:rgba(0,0,0,0.45);color:#f8fafc;border:1px solid rgba(255,255,255,0.14);border-radius:9px;padding:8px 10px;outline:none;font:600 14px "Cascadia Code","Consolas",monospace;';
+
+  const res = document.createElement('div');
+  res.style.cssText = 'min-height:24px;display:flex;align-items:center;justify-content:space-between;padding:4px 8px;border-radius:8px;background:rgba(145,70,255,0.12);border:1px solid rgba(145,70,255,0.22);font:700 15px "Cascadia Code","Consolas",monospace;color:#53fc18;cursor:pointer;';
+  res.title = 'Click to copy result';
+  res.textContent = '0';
+
+  const histBox = document.createElement('div');
+  histBox.style.cssText = 'display:flex;flex-direction:column;gap:3px;max-height:92px;overflow:hidden;';
+
+  const history = [];
+  const renderHist = () => {
+    histBox.textContent = '';
+    for (const item of history.slice(0, 4)) {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;justify-content:space-between;gap:8px;font-size:11px;color:#94a3b8;cursor:pointer;padding:2px 4px;border-radius:5px;';
+      row.innerHTML = '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + item.e.replace(/</g,'&lt;') + '</span><span style="color:#e2e8f0;font-weight:700;">' + item.v + '</span>';
+      row.onclick = () => { inp.value = item.v; res.textContent = item.v; inp.focus(); };
+      histBox.appendChild(row);
+    }
+  };
+
+  inp.addEventListener('input', () => {
+    const out = safeEval(inp.value);
+    res.textContent = out || (inp.value.trim() ? '…' : '0');
+  });
+
+  inp.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      wrap.remove();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const out = safeEval(inp.value);
+      if (out) {
+        history.unshift({ e: inp.value.trim(), v: out });
+        renderHist();
+        inp.value = out;
+        res.textContent = out;
+        try { navigator.clipboard.writeText(out); } catch (_) {}
+      }
+    }
+  });
+
+  res.onclick = () => {
+    const val = res.textContent;
+    if (val && val !== '…') {
+      try { navigator.clipboard.writeText(val); } catch (_) {}
+      const prev = res.style.color;
+      res.style.color = '#ffffff';
+      setTimeout(() => { res.style.color = prev; }, 180);
+    }
+  };
+
+  hdr.querySelector('[data-act="close"]').onclick = () => wrap.remove();
+
+  // Dragging
+  hdr.addEventListener('pointerdown', (e) => {
+    if (e.target && e.target.getAttribute && e.target.getAttribute('data-act') === 'close') return;
+    e.preventDefault();
+    const r = wrap.getBoundingClientRect();
+    const ox = e.clientX - r.left;
+    const oy = e.clientY - r.top;
+    hdr.setPointerCapture(e.pointerId);
+    const onMove = (ev) => {
+      wrap.style.left = Math.max(8, Math.min(window.innerWidth - wrap.offsetWidth - 8, ev.clientX - ox)) + 'px';
+      wrap.style.top = Math.max(8, Math.min(window.innerHeight - wrap.offsetHeight - 8, ev.clientY - oy)) + 'px';
+      wrap.style.right = 'auto';
+    };
+    const onUp = () => {
+      hdr.removeEventListener('pointermove', onMove);
+      hdr.removeEventListener('pointerup', onUp);
+    };
+    hdr.addEventListener('pointermove', onMove);
+    hdr.addEventListener('pointerup', onUp);
+  });
+
+  wrap.append(hdr, inp, res, histBox);
+  (document.body || document.documentElement).appendChild(wrap);
+  inp.focus();
 })();"#;

@@ -126,6 +126,7 @@ pub enum UiCommand {
     ZoomReset,
     FindInPage,
     TogglePiP,
+    ToggleCalc,
     ToggleFullscreen,
     ExitFullscreen,
     OpenHistory,

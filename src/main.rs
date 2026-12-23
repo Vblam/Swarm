@@ -745,6 +745,15 @@ wrap_task! {
                         }
                     }
                 }
+                UiCommand::ToggleCalc => {
+                    if let Some(b) = active_browser(&self.rt) {
+                        if let Some(frame) = b.main_frame() {
+                            let js = CefString::from(privacy::MINI_CALCULATOR_SCRIPT);
+                            let u = CefString::from("swarm://mini_calc.js");
+                            frame.execute_java_script(Some(&js), Some(&u), 0);
+                        }
+                    }
+                }
                 UiCommand::ToggleFullscreen => {
                     win_host::toggle_fullscreen();
                 }
