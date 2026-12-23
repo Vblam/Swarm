@@ -380,6 +380,7 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
       <button class="addr-mini-btn" id="copyUrlBtn" type="button" title="Copy clean URL (strips tracking params)">📋</button>
     </form>
     <button class="btn" id="pipBtn" title="Picture-in-Picture (Alt+P)">⧉</button>
+    <button class="btn" id="multiBtn" title="Add Twitch stream (Multistream with 7TV)" style="display:none;color:#c4b5fd;border-color:rgba(145,70,255,0.55);font-weight:700;">+</button>
     <button class="btn" id="volBtn" title="Volume Booster (0-300%)">🔊</button>
     <button class="btn" id="darkBtn" title="Force Dark Mode for this site (Ctrl+Shift+D)">🌙</button>
     <button class="btn" id="bmBtn" title="Bookmark current tab (Ctrl+D)">★</button>
@@ -694,6 +695,7 @@ function renderTabs(data) {{
   const active = tabs.find(t => t.id === activeTabId);
   const input = document.getElementById('addrInput');
   if (active) {{
+    if (typeof updateMultiBtn === 'function') updateMultiBtn(active.url || '');
     const shown = displayUrl(active.url);
     if (document.activeElement !== input && shown !== lastActiveUrl) {{
       lastActiveUrl = shown;
@@ -840,6 +842,39 @@ window.__swarmFocusAddr = () => {{
 document.getElementById('newTabBtn').onclick = () => api('POST', '/api/tabs/new', {{}}).then(refresh);
 document.getElementById('tabsRow').ondblclick = (e) => {{ if (e.target.id === 'tabsRow') api('POST', '/api/tabs/new', {{}}).then(refresh); }};
 document.getElementById('pipBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'pip' }});
+function twitchChannelFromUrl(u) {{
+  try {{
+    const parsed = new URL(u);
+    if (!parsed.hostname.includes('twitch.tv')) return '';
+    const seg = (parsed.pathname || '').split('/').filter(Boolean)[0] || '';
+    const bad = ['directory', 'videos', 'following', 'browse', 'settings', 'subscriptions', 'inventory', 'wallet', 'downloads', 'jobs', 'p', 'embed', 'popout'];
+    if (!seg || bad.includes(seg.toLowerCase())) return '';
+    return seg.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 32);
+  }} catch (_) {{ return ''; }}
+}}
+let lastActiveUrlForMulti = '';
+function updateMultiBtn(url) {{
+  lastActiveUrlForMulti = url || '';
+  const mb = document.getElementById('multiBtn');
+  if (!mb) return;
+  const ch = twitchChannelFromUrl(url || '');
+  mb.style.display = ch ? 'inline-flex' : 'none';
+  if (ch) mb.title = 'Multistream: add another stream next to ' + ch;
+}}
+document.getElementById('multiBtn').onclick = () => {{
+  const cur = twitchChannelFromUrl(lastActiveUrlForMulti);
+  const extra = prompt(cur ? ('Add another Twitch channel next to ' + cur + ':') : 'Enter Twitch channels (comma separated):', '');
+  if (!extra) return;
+  const clean = extra.trim().toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/^www\./, '')
+    .replace(/^twitch\.tv\//, '')
+    .split(/[/?#&]/)[0]
+    .replace(/[^a-z0-9_,]/g, '');
+  if (!clean) return;
+  const list = cur ? (cur + ',' + clean) : clean;
+  api('POST', '/api/tabs/navigate', {{ input: 'http://127.0.0.1:{port}/multi?token={token}&c=' + encodeURIComponent(list) }});
+}};
 document.getElementById('backBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'back' }});
 document.getElementById('fwdBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'forward' }});
 document.getElementById('reloadBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'reload' }});

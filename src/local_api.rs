@@ -1,6 +1,7 @@
 use crate::adblock_engine::AdblockEngine;
 use crate::bookmarks::{load_bookmarks, remove_bookmark, save_bookmarks, BookmarkItem};
 use crate::chrome_ui;
+use crate::multistream;
 use crate::history::HistoryStore;
 use crate::newtab_tiles::{add_tile, load_tiles, remove_tile, QuickTile};
 use crate::settings::{resolve_input_to_url, save_settings, BrowserSettings};
@@ -491,6 +492,16 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
         ("GET", "/home") => {
             if let Ok(st) = state.lock() {
                 let html = swarm_home::render_home_html(&st.settings, st.port, &st.token);
+                send_html(&mut stream, &html);
+                return;
+            }
+            send_response(&mut stream, "500 Internal Server Error", r#"{"error":"state lock failed"}"#);
+        }
+
+        ("GET", "/multi") => {
+            if let Ok(st) = state.lock() {
+                let channels = multistream::parse_channels_from_target(&target);
+                let html = multistream::render_multistream_html(&channels, &st.settings.theme, &st.token);
                 send_html(&mut stream, &html);
                 return;
             }

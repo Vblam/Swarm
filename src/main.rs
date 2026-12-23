@@ -18,6 +18,7 @@ mod downloads;
 mod extensions;
 mod history;
 mod local_api;
+mod multistream;
 mod newtab_tiles;
 mod privacy;
 mod session;
@@ -1506,10 +1507,27 @@ wrap_load_handler! {
                 return;
             }
             let Some(frame) = frame else { return };
+            let url = CefString::from(&frame.url()).to_string();
             if frame.is_main() == 0 {
+                // Allow 7TV emotes in Twitch embed chat iframes & adblock in embedded Twitch players (Multistream)
+                let is_tw_chat = url.contains("twitch.tv/embed/") && url.contains("/chat");
+                let is_tw_player = url.contains("player.twitch.tv/");
+                if is_tw_chat || is_tw_player {
+                    if let Ok(settings) = self.rt.app_state.lock().map(|st| st.settings.clone()) {
+                        if is_tw_chat && settings.enable_seventv {
+                            let sv_cs = CefString::from(SEVENTV_SCRIPT);
+                            let sv_url = CefString::from("swarm://seventv.js");
+                            frame.execute_java_script(Some(&sv_cs), Some(&sv_url), 0);
+                        }
+                        if is_tw_player && settings.enable_adblock && settings.enable_twitch_adblock {
+                            let tw_cs = CefString::from(privacy::TWITCH_ADBLOCK_SCRIPT);
+                            let tw_url = CefString::from("swarm://tw_adblock.js");
+                            frame.execute_java_script(Some(&tw_cs), Some(&tw_url), 0);
+                        }
+                    }
+                }
                 return;
             }
-            let url = CefString::from(&frame.url()).to_string();
             if !url.starts_with("http://") && !url.starts_with("https://") {
                 return;
             }
