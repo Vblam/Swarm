@@ -490,6 +490,13 @@ async function api(method, path, body) {{
 
 function displayUrl(u) {{
   if (!u || u.startsWith(`http://127.0.0.1:{port}/home`)) return "swarm://newtab";
+  if (u.startsWith(`http://127.0.0.1:{port}/multi`)) {{
+    try {{
+      const parsed = new URL(u);
+      const c = (parsed.searchParams.get('c') || '').replace(/%2[cC]/g, ',');
+      return c ? `swarm://multi?c=${{c}}` : "swarm://multi";
+    }} catch (_) {{ return "swarm://multi"; }}
+  }}
   return u;
 }}
 

@@ -185,6 +185,25 @@ pub fn render_multistream_html(channels: &[String], theme: &str, token: &str) ->
     background: var(--bar); border-left: 1px solid var(--border);
   }}
   .chat-col.hidden {{ display: none; }}
+  .resizer {{
+    width: 5px; flex-shrink: 0; cursor: col-resize;
+    background: transparent; transition: background .12s ease;
+  }}
+  .resizer:hover, .resizer.dragging {{ background: var(--accent); }}
+  .resizer.hidden {{ display: none; }}
+  body.resizing iframe {{ pointer-events: none !important; }}
+  .recent-chips {{
+    display: flex; align-items: center; gap: 4px;
+    overflow-x: auto; scrollbar-width: none; max-width: 34vw;
+  }}
+  .recent-chips::-webkit-scrollbar {{ display: none; }}
+  .rchip {{
+    height: 24px; padding: 0 8px; border-radius: 999px;
+    border: 1px solid var(--border); background: rgba(255,255,255,0.04);
+    color: var(--muted); font-size: 11px; font-weight: 600;
+    cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  }}
+  .rchip:hover {{ color: var(--text); border-color: var(--accent2); background: rgba(255,255,255,0.10); }}
   .chat-tabs {{
     height: 36px; flex-shrink: 0;
     display: flex; align-items: center; gap: 4px;
@@ -228,6 +247,7 @@ pub fn render_multistream_html(channels: &[String], theme: &str, token: &str) ->
       <input class="add-input" id="addInput" type="text" placeholder="Add Twitch channel (e.g. tarik)" autocomplete="off" spellcheck="false">
       <button class="btn primary" type="submit">+ Add</button>
     </form>
+    <div class="recent-chips" id="recentChips"></div>
     <div class="spacer"></div>
     <button class="btn active" id="layoutGridBtn" title="Equal Grid Layout">Grid</button>
     <button class="btn" id="layoutFocusBtn" title="1 Big + Mini Row">Focus</button>
@@ -235,6 +255,7 @@ pub fn render_multistream_html(channels: &[String], theme: &str, token: &str) ->
   </header>
   <main class="main">
     <section class="video-area n1" id="videoArea"></section>
+    <div class="resizer" id="chatResizer" title="Drag to resize chat"></div>
     <aside class="chat-col" id="chatCol">
       <div class="chat-tabs" id="chatTabs"></div>
       <div class="chat-frames" id="chatFrames"></div>
@@ -399,17 +420,22 @@ function addChannel(raw) {{
   }}
   channels.push(ch);
   activeChat = ch;
+  rememberChannels([ch]);
   render();
+  renderRecentChips();
 }}
 
 function removeChannel(ch) {{
   channels = channels.filter(c => c !== ch);
   render();
+  renderRecentChips();
 }}
 
 function toggleChat() {{
   chatOpen = !chatOpen;
   document.getElementById('chatCol').className = 'chat-col' + (chatOpen ? '' : ' hidden');
+  const rz = document.getElementById('chatResizer');
+  if (rz) rz.className = 'resizer' + (chatOpen ? '' : ' hidden');
   document.getElementById('chatToggleBtn').className = 'btn' + (chatOpen ? ' active' : '');
 }}
 
@@ -423,7 +449,67 @@ document.getElementById('layoutGridBtn').onclick = () => {{ layout = 'grid'; ren
 document.getElementById('layoutFocusBtn').onclick = () => {{ layout = 'focus'; render(); }};
 document.getElementById('chatToggleBtn').onclick = toggleChat;
 
+const RECENT_KEY = 'swarm_multi_recent_v1';
+function loadRecent() {{
+  try {{ return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); }} catch (_) {{ return []; }}
+}}
+function saveRecent(list) {{
+  try {{ localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 12))); }} catch (_) {{}}
+}}
+function rememberChannels(list) {{
+  let rec = loadRecent();
+  for (const ch of list) {{
+    rec = [ch, ...rec.filter(x => x !== ch)];
+  }}
+  saveRecent(rec);
+}}
+function renderRecentChips() {{
+  const box = document.getElementById('recentChips');
+  if (!box) return;
+  box.textContent = '';
+  const rec = loadRecent().filter(ch => !channels.includes(ch)).slice(0, 8);
+  for (const ch of rec) {{
+    const b = document.createElement('button');
+    b.className = 'rchip';
+    b.textContent = '+ ' + ch;
+    b.title = 'Add ' + ch + ' to Multistream';
+    b.onclick = () => addChannel(ch);
+    box.appendChild(b);
+  }}
+}}
+
+// Draggable chat width (persisted in localStorage)
+const chatCol = document.getElementById('chatCol');
+const chatResizer = document.getElementById('chatResizer');
+try {{
+  const savedW = parseInt(localStorage.getItem('swarm_multi_chat_w') || '340', 10);
+  if (savedW >= 260 && savedW <= 620) chatCol.style.width = savedW + 'px';
+}} catch (_) {{}}
+if (chatResizer) {{
+  chatResizer.addEventListener('pointerdown', (e) => {{
+    e.preventDefault();
+    chatResizer.classList.add('dragging');
+    document.body.classList.add('resizing');
+    chatResizer.setPointerCapture(e.pointerId);
+    const onMove = (ev) => {{
+      const w = Math.max(260, Math.min(620, window.innerWidth - ev.clientX));
+      chatCol.style.width = w + 'px';
+    }};
+    const onUp = () => {{
+      chatResizer.classList.remove('dragging');
+      document.body.classList.remove('resizing');
+      chatResizer.removeEventListener('pointermove', onMove);
+      chatResizer.removeEventListener('pointerup', onUp);
+      try {{ localStorage.setItem('swarm_multi_chat_w', String(parseInt(chatCol.style.width, 10) || 340)); }} catch (_) {{}}
+    }};
+    chatResizer.addEventListener('pointermove', onMove);
+    chatResizer.addEventListener('pointerup', onUp);
+  }});
+}}
+
+rememberChannels(channels);
 render();
+renderRecentChips();
 if (channels.length <= 1) {{ setTimeout(() => {{ const inp = document.getElementById('addInput'); if (inp) inp.focus(); }}, 80); }}
 </script>
 </body>

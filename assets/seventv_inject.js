@@ -202,7 +202,7 @@
     const first = (segs[0] || '').toLowerCase();
     const skip = ['directory', 'settings', 'videos', 'downloads', 'jobs', 'p', 'popout', 'moderator', 'search', 'categories', 'following'];
     let channel = first;
-    if (first === 'popout' && segs[1]) channel = segs[1].toLowerCase();
+    if ((first === 'popout' || first === 'embed') && segs[1]) channel = segs[1].toLowerCase();
     if (!channel || skip.includes(channel) || channel === lastChannel) return;
     lastChannel = channel;
 

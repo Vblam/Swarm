@@ -664,7 +664,15 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                         .map(|s| swarm_home::home_http_url(s.port, &s.token))
                         .unwrap_or_default();
                     let u = resolve_input_to_url(raw, &engine);
-                    if u.starts_with("swarm://") { home } else { u }
+                    if u.starts_with("swarm://multi") {
+                        let c_part = u.split_once("?c=").map(|(_, rest)| format!("&c={rest}")).unwrap_or_default();
+                        let (port, tok) = st.as_ref().map(|s| (s.port, s.token.clone())).unwrap_or((0, String::new()));
+                        format!("http://127.0.0.1:{port}/multi?token={tok}{c_part}")
+                    } else if u.starts_with("swarm://") {
+                        home
+                    } else {
+                        u
+                    }
                 };
                 dispatch_ui(&state, UiCommand::NavigateActive { url: resolved });
             }
