@@ -3,7 +3,7 @@
 
 #define MyAppName "Swarm"
 #ifndef MyAppVersion
-#define MyAppVersion "0.9.15"
+#define MyAppVersion "0.9.16"
 #endif
 #define MyAppPublisher "Swarm Browser"
 #define MyAppExeName "swarm.exe"
@@ -23,7 +23,7 @@ OutputBaseFilename=Swarm-Setup-{#MyAppVersion}
 SetupIconFile=..\assets\swarm.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
-Compression=lzma2/fast
+Compression=zip/1
 SolidCompression=no
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible

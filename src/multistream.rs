@@ -9,7 +9,8 @@ pub fn parse_channels_from_target(target: &str) -> Vec<String> {
     for pair in query.split('&') {
         if let Some((k, v)) = pair.split_once('=') {
             if k == "c" {
-                for raw in v.split(',') {
+                let decoded = v.replace("%2C", ",").replace("%2c", ",");
+                for raw in decoded.split(',') {
                     let ch = sanitize_channel(raw);
                     if !ch.is_empty() && !out.contains(&ch) && out.len() < 4 {
                         out.push(ch);
@@ -423,6 +424,7 @@ document.getElementById('layoutFocusBtn').onclick = () => {{ layout = 'focus'; r
 document.getElementById('chatToggleBtn').onclick = toggleChat;
 
 render();
+if (channels.length <= 1) {{ setTimeout(() => {{ const inp = document.getElementById('addInput'); if (inp) inp.focus(); }}, 80); }}
 </script>
 </body>
 </html>

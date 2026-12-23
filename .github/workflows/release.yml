@@ -56,6 +56,10 @@ jobs:
       - name: Cache Cargo dependencies
         if: steps.check.outputs.exists == 'false'
         uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "swarm-cef-win"
+          cache-all-crates: true
+          save-if: true
 
       - name: Ensure Inno Setup 6
         if: steps.check.outputs.exists == 'false'
@@ -70,6 +74,8 @@ jobs:
       - name: Build Swarm CEF release binary
         if: steps.check.outputs.exists == 'false'
         shell: pwsh
+        env:
+          CARGO_INCREMENTAL: "0"
         run: cargo build --release
 
       - name: Stage & verify CEF runtime files

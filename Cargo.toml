@@ -1,6 +1,6 @@
 [package]
 name = "swarm"
-version = "0.9.15"
+version = "0.9.16"
 edition = "2021"
 description = "Swarm — Fast, GPU-first, low-RAM multi-tab Chromium (CEF) browser with true Rust network adblock"
 
@@ -30,7 +30,7 @@ winresource = "0.1"
 
 [profile.release]
 opt-level = 3
-lto = "thin"
+lto = false
 codegen-units = 16
 strip = true
 panic = "abort"

@@ -863,17 +863,8 @@ function updateMultiBtn(url) {{
 }}
 document.getElementById('multiBtn').onclick = () => {{
   const cur = twitchChannelFromUrl(lastActiveUrlForMulti);
-  const extra = prompt(cur ? ('Add another Twitch channel next to ' + cur + ':') : 'Enter Twitch channels (comma separated):', '');
-  if (!extra) return;
-  const clean = extra.trim().toLowerCase()
-    .replace(/^https?:\/\//, '')
-    .replace(/^www\./, '')
-    .replace(/^twitch\.tv\//, '')
-    .split(/[/?#&]/)[0]
-    .replace(/[^a-z0-9_,]/g, '');
-  if (!clean) return;
-  const list = cur ? (cur + ',' + clean) : clean;
-  api('POST', '/api/tabs/navigate', {{ input: 'http://127.0.0.1:{port}/multi?token={token}&c=' + encodeURIComponent(list) }});
+  const target = 'http://127.0.0.1:{port}/multi?token={token}' + (cur ? ('&c=' + encodeURIComponent(cur)) : '');
+  api('POST', '/api/tabs/new', {{ url: target, activate: true }});
 }};
 document.getElementById('backBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'back' }});
 document.getElementById('fwdBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'forward' }});
