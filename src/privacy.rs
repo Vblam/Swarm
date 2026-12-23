@@ -485,7 +485,7 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
       self.__swarmTwWorkerPatched = true;
       const AD_SIGNIFIER = 'stitched-ad';
       const CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko';
-      const BACKUP_TYPES = ['autoplay', 'thunderdome', 'picture-by-picture', 'pop_embed', 'embed'];
+      const BACKUP_TYPES = ['site', 'pop_embed', 'autoplay', 'thunderdome', 'picture-by-picture', 'embed'];
       const origFetch = self.fetch;
       let currentChannel = null;
       let cachedBackupMediaUrl = null;
@@ -535,15 +535,23 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
       function pickBackupMediaUrl(masterText) {
         if (!masterText) return null;
         const lines = masterText.split(/\\r?\\n/);
-        const urls = [];
+        let bestUrl = null;
+        let bestBw = -1;
+        let pendingBw = 0;
         for (let i = 0; i < lines.length; i++) {
           const line = lines[i].trim();
-          if (line.startsWith('http://') || line.startsWith('https://')) {
-            urls.push(line);
+          if (line.startsWith('#EXT-X-STREAM-INF')) {
+            const bm = line.match(/BANDWIDTH=(\d+)/);
+            pendingBw = bm ? parseInt(bm[1], 10) : 0;
+          } else if (line.startsWith('http://') || line.startsWith('https://')) {
+            if (pendingBw > bestBw) {
+              bestBw = pendingBw;
+              bestUrl = line;
+            }
+            pendingBw = 0;
           }
         }
-        // Prefer first (highest/source) or second variant
-        return urls.length > 0 ? urls[0] : null;
+        return bestUrl;
       }
 
       async function fetchBackupToken(channel, playerType) {
@@ -607,14 +615,6 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
 
       self.fetch = async function(input, init) {
         const url = typeof input === 'string' ? input : (input && input.url) || '';
-        if (url.includes('gql.twitch.tv/gql') && init && typeof init.body === 'string' && init.body.includes('PlaybackAccessToken') && init.body.includes('"embed"')) {
-          try {
-            const nextInit = Object.assign({}, init, {
-              body: init.body.replace(/"playerType"\s*:\s*"embed"/g, '"playerType":"autoplay"')
-            });
-            return origFetch.call(this, input, nextInit);
-          } catch (_) {}
-        }
         const resp = await origFetch.apply(this, arguments);
 
         if (url.includes('usher.ttvnw.net/api/channel/hls/')) {
