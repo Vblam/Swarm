@@ -28,7 +28,7 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
         cmd.append_switch_with_value(
             Some(&CefString::from("enable-features")),
             Some(&CefString::from(
-                "D3D11VideoDecoder,PlatformHEVCDecoderSupport,DirectCompositionVideoOverlays,DirectCompositionLetterboxVideoOptimization,CanvasOopRasterization,ScrollPredictor,HighEfficiencyModeAvailable,CalculateNativeWinOcclusion",
+                "D3D11VideoDecoder,PlatformHEVCDecoderSupport,CanvasOopRasterization,ScrollPredictor,HighEfficiencyModeAvailable,CalculateNativeWinOcclusion",
             )),
         );
     } else {

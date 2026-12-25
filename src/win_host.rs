@@ -27,8 +27,7 @@ mod imp {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
-        CreateSolidBrush, GetMonitorInfoW, MonitorFromWindow, RedrawWindow, MONITORINFO,
-        MONITOR_DEFAULTTONEAREST, RDW_ALLCHILDREN, RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW,
+        CreateSolidBrush, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
@@ -44,7 +43,7 @@ mod imp {
         HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE,
         LR_LOADFROMFILE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
         SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_MAXIMIZE, SW_RESTORE, SW_SHOW, WH_KEYBOARD,
-        WM_DESTROY, WM_ERASEBKGND, WM_SETICON, WM_SETREDRAW, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+        WM_DESTROY, WM_ERASEBKGND, WM_SETICON, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
         WS_VISIBLE,
     };
 
@@ -300,7 +299,7 @@ mod imp {
                     ch,
                     w,
                     (h - ch).max(1),
-                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
                 );
             }
         }
@@ -434,10 +433,14 @@ mod imp {
         CHROME_OVERLAY_EXTRA.store(0, Ordering::SeqCst);
 
         unsafe {
-            // Freeze repaints while swapping style + monitor bounds + child HWNDs so DWM presents ONE atomic frame
-            SendMessageW(hwnd, WM_SETREDRAW, 0, 0);
             let style = GetWindowLongW(hwnd, GWL_STYLE);
             if entering {
+                if hide_chrome {
+                    let chrome = CHROME_HWND.load(Ordering::SeqCst);
+                    if chrome != 0 {
+                        ShowWindow(chrome as HWND, SW_HIDE);
+                    }
+                }
                 if !was_fs {
                     WAS_MAXIMIZED.store(IsZoomed(hwnd) != 0, Ordering::SeqCst);
                     let mut rc = RECT { left: 80, top: 60, right: 1420, bottom: 900 };
@@ -495,15 +498,8 @@ mod imp {
                 }
                 IS_FULLSCREEN.store(false, Ordering::SeqCst);
             }
-            layout_children(parent);
-            SendMessageW(hwnd, WM_SETREDRAW, 1, 0);
-            RedrawWindow(
-                hwnd,
-                std::ptr::null(),
-                std::ptr::null_mut(),
-                RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME,
-            );
         }
+        layout_children(parent);
     }
 
     pub fn toggle_fullscreen() {
