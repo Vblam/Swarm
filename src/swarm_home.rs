@@ -547,6 +547,7 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
         <div class="row">
           <div><strong>Sound pack</strong></div>
           <select class="field" id="sSfxPack">
+            <option value="juicer">Juicer (xQc YouTube Edit)</option>
             <option value="soft">Soft (Opera-style)</option>
             <option value="mechanical">Mechanical Click</option>
             <option value="glass">Glass Tap</option>
@@ -557,8 +558,10 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
         <div class="row"><div><strong>Close tab sound</strong></div><input type="checkbox" id="sSfxClose"></div>
         <div class="row"><div><strong>Switch tab sound</strong></div><input type="checkbox" id="sSfxSwitch"></div>
         <div class="row"><div><strong>Toolbar button clicks</strong></div><input type="checkbox" id="sSfxClick"></div>
+        <div class="row"><div><strong>Keyboard typing sound</strong><small>Address bar &amp; webpage typing (thock / pop)</small></div><input type="checkbox" id="sSfxType"></div>
         <div style="display:flex;gap:8px;margin-top:14px;">
-          <button class="btn ghost" type="button" id="testSfxBtn">Test Sound</button>
+          <button class="btn ghost" type="button" id="testSfxBtn">Test UI Sound</button>
+          <button class="btn ghost" type="button" id="testTypeSfxBtn">Test Typing</button>
           <button class="btn" id="saveSettingsBtn">Save settings</button>
         </div>
       </div>
@@ -871,6 +874,7 @@ async function loadState() {{
     document.getElementById('sSfxClose').checked = s.ui_sound_tab_close !== false;
     document.getElementById('sSfxSwitch').checked = s.ui_sound_tab_switch !== false;
     document.getElementById('sSfxClick').checked = s.ui_sound_click !== false;
+    document.getElementById('sSfxType').checked = s.ui_sound_typing !== false;
     const ct = s.custom_theme || {{}};
     window.__swarmCt = Object.assign({{
       accent: '#9146ff', accent2: '#53fc18', bar: '#100d1d', bg: '#07060d', text: '#f3f4f6',
@@ -1114,7 +1118,7 @@ document.getElementById('ctResetBtn').onclick = async () => {{
 document.getElementById('sSfxVol').addEventListener('input', (e) => {{
   document.getElementById('sSfxVolVal').textContent = e.target.value + '%';
 }});
-document.getElementById('testSfxBtn').onclick = () => {{
+function previewTone(isTyping) {{
   try {{
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
@@ -1123,6 +1127,46 @@ document.getElementById('testSfxBtn').onclick = () => {{
     const vol = Math.max(0.01, (Number(document.getElementById('sSfxVol').value) || 35) / 100) * 0.25;
     const pack = document.getElementById('sSfxPack').value || 'soft';
     const now = ctx.currentTime;
+    if (isTyping) {{
+      // Play a quick 3-keystroke rhythm preview
+      [0, 0.085, 0.175].forEach((offset, idx) => {{
+        const t = now + offset;
+        const isBig = idx === 2;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = pack === 'cyber' ? 'sawtooth' : pack === 'juicer' && isBig ? 'triangle' : 'sine';
+        const f0 = pack === 'glass' ? 1040 : pack === 'cyber' ? 520 : pack === 'juicer' ? (isBig ? 155 : 235) : 280;
+        const f1 = pack === 'glass' ? 840 : pack === 'cyber' ? 380 : pack === 'juicer' ? (isBig ? 58 : 88) : 110;
+        osc.frequency.setValueAtTime(f0 * (0.95 + idx * 0.04), t);
+        osc.frequency.exponentialRampToValueAtTime(f1, t + (isBig ? 0.065 : 0.032));
+        g.gain.setValueAtTime(vol * (pack === 'juicer' && isBig ? 1.15 : 0.65), t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + (isBig ? 0.072 : 0.036));
+        osc.connect(g); g.connect(ctx.destination);
+        osc.start(t); osc.stop(t + 0.076);
+      }});
+      return;
+    }}
+    if (pack === 'juicer') {{
+      const sub = ctx.createOscillator();
+      const sg = ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(135, now);
+      sub.frequency.exponentialRampToValueAtTime(38, now + 0.16);
+      sg.gain.setValueAtTime(vol * 1.45, now);
+      sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
+      sub.connect(sg); sg.connect(ctx.destination);
+      sub.start(now); sub.stop(now + 0.20);
+      const pop = ctx.createOscillator();
+      const pg = ctx.createGain();
+      pop.type = 'triangle';
+      pop.frequency.setValueAtTime(520, now);
+      pop.frequency.exponentialRampToValueAtTime(860, now + 0.055);
+      pg.gain.setValueAtTime(vol * 0.55, now);
+      pg.gain.exponentialRampToValueAtTime(0.0001, now + 0.065);
+      pop.connect(pg); pg.connect(ctx.destination);
+      pop.start(now); pop.stop(now + 0.07);
+      return;
+    }}
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = pack === 'mechanical' ? 'square' : pack === 'cyber' ? 'sawtooth' : pack === 'glass' ? 'sine' : 'triangle';
@@ -1135,7 +1179,9 @@ document.getElementById('testSfxBtn').onclick = () => {{
     osc.connect(gain); gain.connect(ctx.destination);
     osc.start(now); osc.stop(now + 0.09);
   }} catch (_) {{}}
-}};
+}}
+document.getElementById('testSfxBtn').onclick = () => previewTone(false);
+document.getElementById('testTypeSfxBtn').onclick = () => previewTone(true);
 
 document.getElementById('saveSettingsBtn').onclick = async () => {{
   await api('POST', '/api/settings', {{
@@ -1166,6 +1212,7 @@ document.getElementById('saveSettingsBtn').onclick = async () => {{
     ui_sound_tab_close: document.getElementById('sSfxClose').checked,
     ui_sound_tab_switch: document.getElementById('sSfxSwitch').checked,
     ui_sound_click: document.getElementById('sSfxClick').checked,
+    ui_sound_typing: document.getElementById('sSfxType').checked,
   }});
   toast('Settings saved');
   setTimeout(() => location.reload(), 300);

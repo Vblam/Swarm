@@ -459,24 +459,130 @@ let lastActiveUrl = "";
 let lastTabsSig = "";
 let lastBmSig = "";
 
-let uiSoundsCfg = {{ enabled: false, volume: 35, pack: 'soft', tab_open: true, tab_close: true, tab_switch: true, click: true }};
+let uiSoundsCfg = {{ enabled: false, volume: 35, pack: 'soft', tab_open: true, tab_close: true, tab_switch: true, click: true, typing: true }};
 let sfxCtx = null;
-function playSfx(kind) {{
+let sfxNoise = null;
+function getSfxCtx() {{
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  if (!sfxCtx) sfxCtx = new Ctx();
+  if (sfxCtx.state === 'suspended') sfxCtx.resume();
+  if (!sfxNoise) {{
+    const len = Math.floor(sfxCtx.sampleRate * 0.05);
+    sfxNoise = sfxCtx.createBuffer(1, len, sfxCtx.sampleRate);
+    const ch = sfxNoise.getChannelData(0);
+    for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.28));
+  }}
+  return sfxCtx;
+}}
+function playSfx(kind, extraKey) {{
   if (!uiSoundsCfg || !uiSoundsCfg.enabled) return;
   if (kind === 'open' && !uiSoundsCfg.tab_open) return;
   if (kind === 'close' && !uiSoundsCfg.tab_close) return;
   if (kind === 'switch' && !uiSoundsCfg.tab_switch) return;
   if (kind === 'click' && !uiSoundsCfg.click) return;
+  if (kind === 'type' && !uiSoundsCfg.typing) return;
   try {{
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
-    if (!sfxCtx) sfxCtx = new Ctx();
-    if (sfxCtx.state === 'suspended') sfxCtx.resume();
-    const vol = Math.max(0.005, Math.min(1, (uiSoundsCfg.volume ?? 35) / 100)) * 0.22;
+    const c = getSfxCtx();
+    if (!c) return;
+    const vol = Math.max(0.005, Math.min(1, (uiSoundsCfg.volume ?? 35) / 100)) * 0.24;
     const pack = uiSoundsCfg.pack || 'soft';
-    const now = sfxCtx.currentTime;
-    const osc = sfxCtx.createOscillator();
-    const gain = sfxCtx.createGain();
+    const now = c.currentTime;
+    const jitter = 0.93 + Math.random() * 0.14;
+
+    if (kind === 'type') {{
+      const isBig = extraKey === 'Enter' || extraKey === ' ';
+      if (pack === 'juicer' || pack === 'mechanical') {{
+        const src = c.createBufferSource();
+        src.buffer = sfxNoise;
+        const flt = c.createBiquadFilter();
+        flt.type = 'bandpass';
+        flt.frequency.setValueAtTime((pack === 'juicer' ? (isBig ? 1400 : 2400) : (isBig ? 1800 : 3200)) * jitter, now);
+        flt.Q.setValueAtTime(1.8, now);
+        const ng = c.createGain();
+        ng.gain.setValueAtTime(vol * (isBig ? 1.15 : 0.85), now);
+        ng.gain.exponentialRampToValueAtTime(0.0001, now + (isBig ? 0.038 : 0.024));
+        src.connect(flt); flt.connect(ng); ng.connect(c.destination);
+        src.start(now);
+      }}
+      const osc = c.createOscillator();
+      const g = c.createGain();
+      osc.type = pack === 'cyber' ? 'sawtooth' : pack === 'juicer' && isBig ? 'triangle' : 'sine';
+      const f0 = pack === 'glass' ? 1040 : pack === 'cyber' ? 520 : pack === 'juicer' ? (isBig ? 155 : 235) : 280;
+      const f1 = pack === 'glass' ? 840 : pack === 'cyber' ? 380 : pack === 'juicer' ? (isBig ? 58 : 88) : 110;
+      osc.frequency.setValueAtTime(f0 * jitter, now);
+      osc.frequency.exponentialRampToValueAtTime(f1 * jitter, now + (isBig ? 0.065 : 0.032));
+      g.gain.setValueAtTime(vol * (pack === 'juicer' && isBig ? 1.15 : 0.55), now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + (isBig ? 0.072 : 0.036));
+      osc.connect(g); g.connect(c.destination);
+      osc.start(now); osc.stop(now + 0.076);
+      return;
+    }}
+
+    // xQc / Juicer YouTube-edit inspired pack (Vine boom thump, pop blip, slide drop, snappy ding)
+    if (pack === 'juicer') {{
+      if (kind === 'open') {{
+        // Mini punchy Vine-boom sub-bass thump + crisp edit pop
+        const sub = c.createOscillator();
+        const sg = c.createGain();
+        sub.type = 'sine';
+        sub.frequency.setValueAtTime(135, now);
+        sub.frequency.exponentialRampToValueAtTime(38, now + 0.16);
+        sg.gain.setValueAtTime(vol * 1.45, now);
+        sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
+        sub.connect(sg); sg.connect(c.destination);
+        sub.start(now); sub.stop(now + 0.20);
+        const pop = c.createOscillator();
+        const pg = c.createGain();
+        pop.type = 'triangle';
+        pop.frequency.setValueAtTime(520, now);
+        pop.frequency.exponentialRampToValueAtTime(860, now + 0.055);
+        pg.gain.setValueAtTime(vol * 0.55, now);
+        pg.gain.exponentialRampToValueAtTime(0.0001, now + 0.065);
+        pop.connect(pg); pg.connect(c.destination);
+        pop.start(now); pop.stop(now + 0.07);
+        return;
+      }} else if (kind === 'close') {{
+        // Comedic downward slide-drop ("bruh" / desk-slam drop)
+        const o = c.createOscillator();
+        const g = c.createGain();
+        o.type = 'triangle';
+        o.frequency.setValueAtTime(340, now);
+        o.frequency.exponentialRampToValueAtTime(68, now + 0.13);
+        g.gain.setValueAtTime(vol * 1.1, now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+        o.connect(g); g.connect(c.destination);
+        o.start(now); o.stop(now + 0.16);
+        return;
+      }} else if (kind === 'switch') {{
+        // Snappy YouTube-edit bubble pop
+        const o = c.createOscillator();
+        const g = c.createGain();
+        o.type = 'sine';
+        o.frequency.setValueAtTime(420 * jitter, now);
+        o.frequency.exponentialRampToValueAtTime(980 * jitter, now + 0.048);
+        g.gain.setValueAtTime(vol * 0.85, now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.058);
+        o.connect(g); g.connect(c.destination);
+        o.start(now); o.stop(now + 0.062);
+        return;
+      }} else {{
+        // Bright 2-note highlight ding-click
+        const o = c.createOscillator();
+        const g = c.createGain();
+        o.type = 'triangle';
+        o.frequency.setValueAtTime(760, now);
+        o.frequency.setValueAtTime(1120, now + 0.028);
+        g.gain.setValueAtTime(vol * 0.72, now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.075);
+        o.connect(g); g.connect(c.destination);
+        o.start(now); o.stop(now + 0.08);
+        return;
+      }}
+    }}
+
+    const osc = c.createOscillator();
+    const gain = c.createGain();
     osc.type = pack === 'mechanical' ? 'square' : pack === 'cyber' ? 'sawtooth' : pack === 'glass' ? 'sine' : 'triangle';
     const map = {{
       soft:       {{ open: [420, 620, 0.075], close: [480, 290, 0.07], switch: [520, 590, 0.045], click: [460, 500, 0.035] }},
@@ -489,7 +595,7 @@ function playSfx(kind) {{
     osc.frequency.exponentialRampToValueAtTime(f1, now + dur * 0.8);
     gain.gain.setValueAtTime(vol, now);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-    osc.connect(gain); gain.connect(sfxCtx.destination);
+    osc.connect(gain); gain.connect(c.destination);
     osc.start(now); osc.stop(now + dur + 0.01);
   }} catch (_) {{}}
 }}
@@ -1428,6 +1534,10 @@ document.getElementById('cmdInput').addEventListener('keydown', (e) => {{
 
 document.addEventListener('click', (e) => {{ if (e.target && e.target.closest && e.target.closest('.nav-btn, .pill, .bm-item')) playSfx('click'); }}, true);
 document.addEventListener('keydown', (e) => {{
+  if (!e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Enter')) {{
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) playSfx('type', e.key);
+  }}
   if (e.key === 'Escape') closeOverlays();
 }});
 

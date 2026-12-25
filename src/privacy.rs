@@ -685,23 +685,15 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
     window.Worker = patchWorker;
   }
 
-  // Keep Twitch chat DOM & HLS PerformanceResourceTiming buffer bounded so RAM stays flat over hours
+  // Clear HLS PerformanceResourceTiming buffer periodically so long Twitch streams don't leak timing entries
+  // (Never delete React-managed chat DOM nodes — doing so crashes Twitch's chat reconciler!)
   setInterval(() => {
     try {
       if (performance && typeof performance.clearResourceTimings === 'function') {
         performance.clearResourceTimings();
       }
     } catch (_) {}
-    if (document.hidden) return;
-    const scroller = document.querySelector('.chat-scrollable-area__message-container, [data-test-selector="chat-scrollable-area__message-container"]');
-    if (!scroller) return;
-    const excess = scroller.children.length - 110;
-    if (excess > 0) {
-      for (let i = 0; i < excess; i++) {
-        if (scroller.firstElementChild) scroller.firstElementChild.remove();
-      }
-    }
-  }, 12000);
+  }, 15000);
 
   // Gentle auto-recovery if Twitch ever hits Error #3000 (10s cooldown so it never loops)
   let lastErrReload = 0;
@@ -1491,3 +1483,116 @@ pub const FULLSCREEN_EXIT_FADE_SCRIPT: &str = r#"(() => {
   });
   setTimeout(() => { try { veil.remove(); } catch (_) {} }, 190);
 })();"#;
+
+pub fn typing_sfx_script(pack: &str, volume: u8) -> String {
+    let pack_safe = match pack {
+        "juicer" | "mechanical" | "glass" | "cyber" | "soft" => pack,
+        _ => "soft",
+    };
+    let vol = volume.min(100);
+    format!(
+        r#"(() => {{
+  window.__swarmTypeCfg = {{ pack: "{pack_safe}", vol: {vol} }};
+  if (window.__swarmTypeSfxBound) return;
+  window.__swarmTypeSfxBound = true;
+  let ctx = null;
+  let noiseBuf = null;
+  const getCtx = () => {{
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!ctx) ctx = new Ctx();
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {{}});
+    if (!noiseBuf) {{
+      const len = Math.floor(ctx.sampleRate * 0.045);
+      noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const ch = noiseBuf.getChannelData(0);
+      for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.28));
+    }}
+    return ctx;
+  }};
+  const playKey = (key) => {{
+    const cfg = window.__swarmTypeCfg;
+    if (!cfg || !cfg.vol) return;
+    const c = getCtx();
+    if (!c) return;
+    const now = c.currentTime;
+    const v = Math.max(0.005, Math.min(1, cfg.vol / 100)) * 0.24;
+    const pack = cfg.pack || 'soft';
+    const isBig = key === 'Enter' || key === ' ';
+    const isBack = key === 'Backspace';
+    const jitter = 0.92 + Math.random() * 0.16;
+
+    // Short tactile noise burst for mechanical/juicer keycap click
+    if (pack === 'juicer' || pack === 'mechanical') {{
+      const src = c.createBufferSource();
+      src.buffer = noiseBuf;
+      const flt = c.createBiquadFilter();
+      flt.type = 'bandpass';
+      flt.frequency.setValueAtTime((pack === 'juicer' ? (isBig ? 1400 : 2400) : (isBig ? 1800 : 3200)) * jitter, now);
+      flt.Q.setValueAtTime(1.8, now);
+      const ng = c.createGain();
+      ng.gain.setValueAtTime(v * (isBig ? 1.15 : 0.85), now);
+      ng.gain.exponentialRampToValueAtTime(0.0001, now + (isBig ? 0.038 : 0.024));
+      src.connect(flt); flt.connect(ng); ng.connect(c.destination);
+      src.start(now);
+    }}
+
+    // Body thock / tone
+    const osc = c.createOscillator();
+    const g = c.createGain();
+    if (pack === 'juicer') {{
+      osc.type = isBig ? 'triangle' : 'sine';
+      const f0 = (isBig ? 155 : isBack ? 195 : 235) * jitter;
+      const f1 = (isBig ? 58 : 88) * jitter;
+      osc.frequency.setValueAtTime(f0, now);
+      osc.frequency.exponentialRampToValueAtTime(f1, now + (isBig ? 0.065 : 0.036));
+      g.gain.setValueAtTime(v * (isBig ? 1.2 : 0.72), now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + (isBig ? 0.072 : 0.04));
+      osc.connect(g); g.connect(c.destination);
+      osc.start(now); osc.stop(now + 0.076);
+    }} else if (pack === 'mechanical') {{
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime((isBig ? 190 : 310) * jitter, now);
+      osc.frequency.exponentialRampToValueAtTime(95, now + 0.026);
+      g.gain.setValueAtTime(v * 0.65, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.03);
+      osc.connect(g); g.connect(c.destination);
+      osc.start(now); osc.stop(now + 0.035);
+    }} else if (pack === 'glass') {{
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime((isBig ? 740 : isBack ? 620 : 1080) * jitter, now);
+      osc.frequency.exponentialRampToValueAtTime((isBig ? 520 : 880) * jitter, now + 0.032);
+      g.gain.setValueAtTime(v * 0.45, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.036);
+      osc.connect(g); g.connect(c.destination);
+      osc.start(now); osc.stop(now + 0.04);
+    }} else if (pack === 'cyber') {{
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime((isBig ? 320 : isBack ? 260 : 540) * jitter, now);
+      osc.frequency.exponentialRampToValueAtTime((isBig ? 160 : 410) * jitter, now + 0.03);
+      g.gain.setValueAtTime(v * 0.32, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.034);
+      osc.connect(g); g.connect(c.destination);
+      osc.start(now); osc.stop(now + 0.038);
+    }} else {{
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime((isBig ? 185 : isBack ? 210 : 280) * jitter, now);
+      osc.frequency.exponentialRampToValueAtTime(110, now + 0.026);
+      g.gain.setValueAtTime(v * 0.42, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.03);
+      osc.connect(g); g.connect(c.destination);
+      osc.start(now); osc.stop(now + 0.034);
+    }}
+  }};
+
+  window.addEventListener('keydown', (e) => {{
+    if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.key.length > 1 && e.key !== 'Backspace' && e.key !== 'Enter') return;
+    const t = e.target;
+    const editable = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+    if (!editable) return;
+    playKey(e.key);
+  }}, true);
+}})();"#
+    )
+}

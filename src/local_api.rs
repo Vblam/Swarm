@@ -612,6 +612,7 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                         "tab_close": st.settings.ui_sound_tab_close,
                         "tab_switch": st.settings.ui_sound_tab_switch,
                         "click": st.settings.ui_sound_click,
+                        "typing": st.settings.ui_sound_typing,
                     },
                 });
                 send_response(&mut stream, "200 OK", &payload.to_string());
@@ -1164,6 +1165,9 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 }
                 if let Some(v) = json_body.get("ui_sound_click").and_then(|x| x.as_bool()) {
                     st.settings.ui_sound_click = v;
+                }
+                if let Some(v) = json_body.get("ui_sound_typing").and_then(|x| x.as_bool()) {
+                    st.settings.ui_sound_typing = v;
                 }
                 if let Some(ct) = json_body.get("custom_theme") {
                     if let Some(v) = ct.get("accent").and_then(|x| x.as_str()) {

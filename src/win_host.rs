@@ -27,7 +27,8 @@ mod imp {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
-        CreateSolidBrush, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        CreateSolidBrush, GetMonitorInfoW, MonitorFromWindow, RedrawWindow, MONITORINFO,
+        MONITOR_DEFAULTTONEAREST, RDW_ALLCHILDREN, RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
@@ -37,13 +38,13 @@ mod imp {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow,
-        GetClientRect, GetWindowLongW, GetWindowRect, IsIconic, LoadCursorW, LoadImageW,
+        GetClientRect, GetWindowLongW, GetWindowRect, IsIconic, IsZoomed, LoadCursorW, LoadImageW,
         RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowLongW,
         SetWindowPos, SetWindowsHookExW, ShowWindow, CW_USEDEFAULT, GWL_STYLE, HHOOK,
         HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE,
         LR_LOADFROMFILE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-        SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOW, WH_KEYBOARD,
-        WM_DESTROY, WM_ERASEBKGND, WM_SETICON, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+        SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_MAXIMIZE, SW_RESTORE, SW_SHOW, WH_KEYBOARD,
+        WM_DESTROY, WM_ERASEBKGND, WM_SETICON, WM_SETREDRAW, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
         WS_VISIBLE,
     };
 
@@ -416,6 +417,7 @@ mod imp {
 
     static IS_FULLSCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     static HIDE_CHROME_FS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static WAS_MAXIMIZED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     static PREV_RECT: std::sync::Mutex<Option<RECT>> = std::sync::Mutex::new(None);
 
     pub fn set_fullscreen(entering: bool, hide_chrome: bool) {
@@ -425,14 +427,20 @@ mod imp {
         }
         let hwnd = parent as HWND;
         let was_fs = IS_FULLSCREEN.load(Ordering::SeqCst);
+        if entering == was_fs && HIDE_CHROME_FS.load(Ordering::SeqCst) == (entering && hide_chrome) {
+            return;
+        }
         HIDE_CHROME_FS.store(entering && hide_chrome, Ordering::SeqCst);
         CHROME_OVERLAY_EXTRA.store(0, Ordering::SeqCst);
 
         unsafe {
+            // Freeze repaints while swapping style + monitor bounds + child HWNDs so DWM presents ONE atomic frame
+            SendMessageW(hwnd, WM_SETREDRAW, 0, 0);
             let style = GetWindowLongW(hwnd, GWL_STYLE);
             if entering {
                 if !was_fs {
-                    let mut rc = RECT { left: 0, top: 0, right: 1340, bottom: 840 };
+                    WAS_MAXIMIZED.store(IsZoomed(hwnd) != 0, Ordering::SeqCst);
+                    let mut rc = RECT { left: 80, top: 60, right: 1420, bottom: 900 };
                     let _ = GetWindowRect(hwnd, &mut rc);
                     if let Ok(mut g) = PREV_RECT.lock() {
                         *g = Some(rc);
@@ -451,31 +459,51 @@ mod imp {
                         mr.top,
                         mr.right - mr.left,
                         mr.bottom - mr.top,
-                        SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+                        SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOZORDER,
                     );
                     IS_FULLSCREEN.store(true, Ordering::SeqCst);
                 }
             } else if was_fs {
                 SetWindowLongW(hwnd, GWL_STYLE, style | (WS_OVERLAPPEDWINDOW as i32));
-                let rc = PREV_RECT.lock().ok().and_then(|g| *g).unwrap_or(RECT {
-                    left: 80,
-                    top: 60,
-                    right: 1420,
-                    bottom: 900,
-                });
-                SetWindowPos(
-                    hwnd,
-                    std::ptr::null_mut(),
-                    rc.left,
-                    rc.top,
-                    (rc.right - rc.left).max(400),
-                    (rc.bottom - rc.top).max(300),
-                    SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOZORDER,
-                );
+                if WAS_MAXIMIZED.load(Ordering::SeqCst) {
+                    ShowWindow(hwnd, SW_MAXIMIZE);
+                    SetWindowPos(
+                        hwnd,
+                        std::ptr::null_mut(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOZORDER,
+                    );
+                } else {
+                    let rc = PREV_RECT.lock().ok().and_then(|g| *g).unwrap_or(RECT {
+                        left: 80,
+                        top: 60,
+                        right: 1420,
+                        bottom: 900,
+                    });
+                    SetWindowPos(
+                        hwnd,
+                        std::ptr::null_mut(),
+                        rc.left,
+                        rc.top,
+                        (rc.right - rc.left).max(400),
+                        (rc.bottom - rc.top).max(300),
+                        SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOZORDER,
+                    );
+                }
                 IS_FULLSCREEN.store(false, Ordering::SeqCst);
             }
+            layout_children(parent);
+            SendMessageW(hwnd, WM_SETREDRAW, 1, 0);
+            RedrawWindow(
+                hwnd,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME,
+            );
         }
-        layout_children(parent);
     }
 
     pub fn toggle_fullscreen() {

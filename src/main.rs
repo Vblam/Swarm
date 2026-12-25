@@ -1730,6 +1730,12 @@ wrap_load_handler! {
                 let sv_cs = CefString::from(privacy::SHIFT_SCROLL_VOLUME_SCRIPT);
                 let sv_url = CefString::from("swarm://shift_scroll_vol.js");
                 frame.execute_java_script(Some(&sv_cs), Some(&sv_url), 0);
+                if settings.ui_sounds_enabled && settings.ui_sound_typing {
+                    let ts_code = privacy::typing_sfx_script(&settings.ui_sounds_pack, settings.ui_sounds_volume);
+                    let ts_cs = CefString::from(ts_code.as_str());
+                    let ts_url = CefString::from("swarm://typing_sfx.js");
+                    frame.execute_java_script(Some(&ts_cs), Some(&ts_url), 0);
+                }
                 if !is_auth_host(&url) {
                     let ctx_script = privacy::custom_context_menu_script(&settings.search_engine);
                     let ctx_cs = CefString::from(ctx_script.as_str());

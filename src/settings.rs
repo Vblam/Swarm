@@ -80,6 +80,8 @@ pub struct BrowserSettings {
     pub ui_sound_tab_switch: bool,
     #[serde(default = "default_true")]
     pub ui_sound_click: bool,
+    #[serde(default = "default_true")]
+    pub ui_sound_typing: bool,
     pub search_engine: String,        // "duckduckgo", "google", "brave", "startpage"
     pub home_url: String,
     pub download_dir: String,
@@ -148,6 +150,7 @@ impl Default for BrowserSettings {
             ui_sound_tab_close: true,
             ui_sound_tab_switch: true,
             ui_sound_click: true,
+            ui_sound_typing: true,
             zoom_levels: HashMap::new(),
         }
     }
