@@ -53,7 +53,7 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     cmd.append_switch_with_value(
         Some(&CefString::from("js-flags")),
         Some(&CefString::from(
-            format!("--max-old-space-size={js_heap} --max-semi-space-size=4 --optimize-for-size").as_str(),
+            format!("--max-old-space-size={js_heap} --max-semi-space-size=12").as_str(),
         )),
     );
 

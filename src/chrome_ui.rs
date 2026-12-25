@@ -1541,10 +1541,18 @@ document.addEventListener('keydown', (e) => {{
   if (e.key === 'Escape') closeOverlays();
 }});
 
+let __swarmPingTimer = null;
+window.__swarmPing = () => {{
+  if (document.hidden || __swarmPingTimer) return;
+  __swarmPingTimer = setTimeout(() => {{
+    __swarmPingTimer = null;
+    if (!document.hidden) refresh();
+  }}, 50);
+}};
 refresh();
 setInterval(() => {{
   if (!document.hidden) refresh();
-}}, 3000);
+}}, 8000);
 document.addEventListener('visibilitychange', () => {{
   if (!document.hidden) refresh();
 }});

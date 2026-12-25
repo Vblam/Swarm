@@ -609,9 +609,10 @@ mod imp {
         layout_children(parent);
     }
 
-    pub fn toggle_fullscreen() {
+    pub fn toggle_fullscreen() -> bool {
         let entering = !IS_FULLSCREEN.load(Ordering::SeqCst);
         set_fullscreen(entering, entering);
+        entering
     }
 
     pub fn bring_to_front() {
@@ -718,7 +719,7 @@ mod imp {
     pub fn set_chrome_height(_height: i32) {}
     pub fn set_chrome_hwnd(_hwnd: isize) {}
     pub fn set_fullscreen(_entering: bool, _hide_chrome: bool) {}
-    pub fn toggle_fullscreen() {}
+    pub fn toggle_fullscreen() -> bool { false }
     pub fn bring_to_front() {}
     pub fn focus_chrome() {}
     pub fn focus_active_tab() {}

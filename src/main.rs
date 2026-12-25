@@ -150,26 +150,34 @@ fn is_auth_host(url: &str) -> bool {
         || contains_ascii_ci(url, "accounts.google.com/gsi")
 }
 
+static SESSION_SAVE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn persist_session(state: &SharedAppState) {
-    let saved: Vec<session::SavedTab> = {
-        let Ok(st) = state.lock() else { return };
-        if !st.settings.restore_session {
+    let gen = SESSION_SAVE_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let state_clone = state.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        if SESSION_SAVE_GEN.load(std::sync::atomic::Ordering::SeqCst) != gen {
             return;
         }
-        st.tabs
-            .iter()
-            .filter(|t| {
-                (t.url.starts_with("http://") || t.url.starts_with("https://"))
-                    && !t.url.starts_with("http://127.0.0.1:")
-            })
-            .map(|t| session::SavedTab {
-                url: t.url.clone(),
-                title: t.title.clone(),
-                active: t.id == st.active_tab_id,
-            })
-            .collect()
-    };
-    std::thread::spawn(move || {
+        let saved: Vec<session::SavedTab> = {
+            let Ok(st) = state_clone.lock() else { return };
+            if !st.settings.restore_session {
+                return;
+            }
+            st.tabs
+                .iter()
+                .filter(|t| {
+                    (t.url.starts_with("http://") || t.url.starts_with("https://"))
+                        && !t.url.starts_with("http://127.0.0.1:")
+                })
+                .map(|t| session::SavedTab {
+                    url: t.url.clone(),
+                    title: t.title.clone(),
+                    active: t.id == st.active_tab_id,
+                })
+                .collect()
+        };
         session::save_session(&saved);
     });
 }
@@ -399,9 +407,22 @@ fn notify_chrome_refresh(rt: &SharedRuntime) {
         .and_then(|r| r.chrome_browser.clone());
     if let Some(cb) = chrome {
         if let Some(frame) = cb.main_frame() {
-            let js = CefString::from("if(typeof refresh==='function')refresh();");
+            let js = CefString::from("if(window.__swarmPing)window.__swarmPing();else if(typeof refresh==='function')refresh();");
             let u = CefString::from("swarm://refresh.js");
             frame.execute_java_script(Some(&js), Some(&u), 0);
+        }
+    }
+}
+
+fn set_chrome_hidden(rt: &SharedRuntime, hidden: bool) {
+    let chrome = rt
+        .registry
+        .lock()
+        .ok()
+        .and_then(|r| r.chrome_browser.clone());
+    if let Some(cb) = chrome {
+        if let Some(host) = cb.host() {
+            host.was_hidden(if hidden { 1 } else { 0 });
         }
     }
 }
@@ -528,6 +549,7 @@ fn switch_tab_on_ui(rt: &SharedRuntime, id: u64) {
         win_host::show_active_tab(hwnd);
     }
     sync_hidden_tabs(rt, id);
+    notify_chrome_refresh(rt);
     focus_active_browser(rt);
     persist_session(&rt.app_state);
 }
@@ -795,7 +817,8 @@ wrap_task! {
                     }
                 }
                 UiCommand::ToggleFullscreen => {
-                    win_host::toggle_fullscreen();
+                    let entering = win_host::toggle_fullscreen();
+                    set_chrome_hidden(&self.rt, entering);
                 }
                 UiCommand::ExitFullscreen => {
                     if let Some(b) = active_browser(&self.rt) {
@@ -806,6 +829,7 @@ wrap_task! {
                         }
                     }
                     win_host::set_fullscreen(false, false);
+                    set_chrome_hidden(&self.rt, false);
                 }
                 UiCommand::OpenHistory => {
                     let url = self.rt.app_state.lock().ok().map(|st| {
@@ -1229,6 +1253,14 @@ wrap_resource_request_handler! {
                 return ReturnValue::CONTINUE;
             }
 
+            if url.starts_with("blob:")
+                || url.starts_with("data:")
+                || url.starts_with("about:")
+                || url.starts_with("swarm://")
+                || url.starts_with("http://127.0.0.1:")
+            {
+                return ReturnValue::CONTINUE;
+            }
             let rt_str = map_resource_type(req_type);
             if let Ok(engine) = self.rt.adblock.lock() {
                 if engine.is_enabled()
@@ -1496,6 +1528,7 @@ wrap_display_handler! {
                     tab.url = url_str;
                 }
             }
+            notify_chrome_refresh(&self.rt);
             persist_session(&self.rt.app_state);
         }
 
@@ -1509,6 +1542,7 @@ wrap_display_handler! {
             }
             let entering = fullscreen != 0;
             win_host::set_fullscreen(entering, entering);
+            set_chrome_hidden(&self.rt, entering);
             win_host::focus_active_tab();
             if let Some(b) = browser {
                 if let Some(host) = b.host() {
@@ -1544,6 +1578,7 @@ wrap_load_handler! {
                     tab.can_go_forward = can_go_forward != 0;
                 }
             }
+            notify_chrome_refresh(&self.rt);
         }
 
         fn on_load_start(
