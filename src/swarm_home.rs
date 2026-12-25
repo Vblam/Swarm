@@ -1,4 +1,4 @@
-use crate::settings::{data_dir, BrowserSettings};
+use crate::settings::BrowserSettings;
 
 fn theme_accent(theme: &str) -> (&'static str, &'static str) {
     match theme {

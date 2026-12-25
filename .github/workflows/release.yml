@@ -55,11 +55,18 @@ jobs:
 
       - name: Cache Cargo dependencies
         if: steps.check.outputs.exists == 'false'
-        uses: Swatinem/rust-cache@v2
+        uses: actions/cache@v4
         with:
-          shared-key: "swarm-cef-win"
-          cache-all-crates: true
-          save-if: true
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/release/deps
+            target/release/build
+            target/release/.fingerprint
+          key: swarm-win-cargo-v2-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            swarm-win-cargo-v2-
 
       - name: Ensure Inno Setup 6
         if: steps.check.outputs.exists == 'false'

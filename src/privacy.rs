@@ -669,6 +669,9 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
         }
       } catch (_) {}
       const w = new OrigWorker(wrapped, options);
+      if (wrapped !== scriptURL && typeof wrapped === 'string' && wrapped.startsWith('blob:')) {
+        setTimeout(() => { try { URL.revokeObjectURL(wrapped); } catch (_) {} }, 5000);
+      }
       try {
         w.addEventListener('message', (ev) => {
           if (ev && ev.data && ev.data.type === '__swarm_tw_ad') {
@@ -681,6 +684,19 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
     patchWorker.prototype = OrigWorker.prototype;
     window.Worker = patchWorker;
   }
+
+  // Keep Twitch chat DOM bounded so long sessions don't gradually leak hundreds of MB in 7TV/badge nodes
+  setInterval(() => {
+    if (document.hidden) return;
+    const scroller = document.querySelector('.chat-scrollable-area__message-container, [data-test-selector="chat-scrollable-area__message-container"]');
+    if (!scroller) return;
+    const excess = scroller.children.length - 160;
+    if (excess > 0) {
+      for (let i = 0; i < excess; i++) {
+        if (scroller.firstElementChild) scroller.firstElementChild.remove();
+      }
+    }
+  }, 12000);
 
   // Gentle auto-recovery if Twitch ever hits Error #3000 (10s cooldown so it never loops)
   let lastErrReload = 0;

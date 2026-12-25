@@ -20,7 +20,6 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     cmd.append_switch(Some(&CefString::from("enable-oop-rasterization")));
     cmd.append_switch(Some(&CefString::from("enable-zero-copy")));
     cmd.append_switch(Some(&CefString::from("enable-accelerated-2d-canvas")));
-    cmd.append_switch(Some(&CefString::from("enable-gpu-memory-buffer-compositor-resources")));
     cmd.append_switch(Some(&CefString::from("enable-webgl")));
     cmd.append_switch(Some(&CefString::from("enable-unsafe-es3-apis")));
     cmd.append_switch(Some(&CefString::from("enable-unsafe-webgpu")));
@@ -57,13 +56,13 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     cmd.append_switch_with_value(
         Some(&CefString::from("js-flags")),
         Some(&CefString::from(
-            format!("--max-old-space-size={js_heap} --max-semi-space-size=16 --turbo-inline-js-wasm-calls").as_str(),
+            format!("--max-old-space-size={js_heap} --max-semi-space-size=8 --turbo-inline-js-wasm-calls").as_str(),
         )),
     );
 
     // Balanced SSD disk cache (256 MB) + media cache (64 MB) for fast loads without hoarding RAM
-    cmd.append_switch_with_value(Some(&CefString::from("disk-cache-size")), Some(&CefString::from("268435456")));
-    cmd.append_switch_with_value(Some(&CefString::from("media-cache-size")), Some(&CefString::from("67108864")));
+    cmd.append_switch_with_value(Some(&CefString::from("disk-cache-size")), Some(&CefString::from("134217728")));
+    cmd.append_switch_with_value(Some(&CefString::from("media-cache-size")), Some(&CefString::from("33554432")));
 
     // Kill noisy CEF disk log spam & debug stack-trace overhead
     cmd.append_switch_with_value(Some(&CefString::from("log-severity")), Some(&CefString::from("error")));
