@@ -59,147 +59,6 @@ mod imp {
         ) -> i32;
     }
 
-    #[link(name = "user32")]
-    extern "system" {
-        fn SetLayeredWindowAttributes(hwnd: HWND, cr_key: u32, b_alpha: u8, dw_flags: u32) -> i32;
-        fn ShowWindowAsync(hwnd: HWND, n_cmd_show: i32) -> i32;
-    }
-
-    const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
-    const SWP_NOCOPYBITS: u32 = 0x0100;
-    const WS_POPUP_U32: u32 = 0x8000_0000;
-    const WS_EX_LAYERED_U32: u32 = 0x0008_0000;
-    const WS_EX_TRANSPARENT_U32: u32 = 0x0000_0020;
-    const WS_EX_TOOLWINDOW_U32: u32 = 0x0000_0080;
-    const WS_EX_NOACTIVATE_U32: u32 = 0x0800_0000;
-    const WS_EX_TOPMOST_U32: u32 = 0x0000_0008;
-    const LWA_ALPHA_U32: u32 = 0x0000_0002;
-    const SW_SHOWNOACTIVATE_I32: i32 = 4;
-
-    static CURTAIN_HWND: AtomicIsize = AtomicIsize::new(0);
-    static FADE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    static IN_FS_TRANSITION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-    fn set_dwm_transitions_disabled(hwnd: HWND, disabled: bool) {
-        unsafe {
-            let val: i32 = if disabled { 1 } else { 0 };
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_TRANSITIONS_FORCEDISABLED,
-                &val as *const i32 as *const core::ffi::c_void,
-                std::mem::size_of::<i32>() as u32,
-            );
-        }
-    }
-
-    unsafe extern "system" fn curtain_wnd_proc(
-        hwnd: HWND,
-        msg: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
-        DefWindowProcW(hwnd, msg, wparam, lparam)
-    }
-
-    fn ensure_curtain_hwnd() -> isize {
-        let existing = CURTAIN_HWND.load(Ordering::SeqCst);
-        if existing != 0 {
-            return existing;
-        }
-        unsafe {
-            let hinstance = GetModuleHandleW(std::ptr::null());
-            let class_name = wide("SwarmFadeCurtain");
-            let bg_brush = CreateSolidBrush(0x000D0607);
-            let wc = WNDCLASSW {
-                style: 0,
-                lpfnWndProc: Some(curtain_wnd_proc),
-                cbClsExtra: 0,
-                cbWndExtra: 0,
-                hInstance: hinstance,
-                hIcon: std::ptr::null_mut(),
-                hCursor: std::ptr::null_mut(),
-                hbrBackground: bg_brush,
-                lpszMenuName: std::ptr::null(),
-                lpszClassName: class_name.as_ptr(),
-            };
-            RegisterClassW(&wc);
-            let ex_style = WS_EX_LAYERED_U32
-                | WS_EX_TRANSPARENT_U32
-                | WS_EX_TOOLWINDOW_U32
-                | WS_EX_NOACTIVATE_U32
-                | WS_EX_TOPMOST_U32;
-            let hwnd = CreateWindowExW(
-                ex_style,
-                class_name.as_ptr(),
-                wide("").as_ptr(),
-                WS_POPUP_U32,
-                0,
-                0,
-                16,
-                16,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                hinstance,
-                std::ptr::null(),
-            );
-            let h = hwnd as isize;
-            if h != 0 {
-                let _ = SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA_U32);
-                CURTAIN_HWND.store(h, Ordering::SeqCst);
-            }
-            h
-        }
-    }
-
-    fn trigger_curtain_fade(mr: RECT, start_alpha: u8, duration_ms: u64) {
-        let curtain = ensure_curtain_hwnd();
-        if curtain == 0 {
-            return;
-        }
-        let gen = FADE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-        unsafe {
-            let chwnd = curtain as HWND;
-            let _ = SetLayeredWindowAttributes(chwnd, 0, start_alpha, LWA_ALPHA_U32);
-            let _ = SetWindowPos(
-                chwnd,
-                HWND_TOPMOST,
-                mr.left,
-                mr.top,
-                (mr.right - mr.left).max(1),
-                (mr.bottom - mr.top).max(1),
-                SWP_NOACTIVATE | SWP_NOCOPYBITS,
-            );
-            let _ = ShowWindow(chwnd, SW_SHOWNOACTIVATE_I32);
-        }
-        std::thread::spawn(move || {
-            let start = std::time::Instant::now();
-            let total = duration_ms.max(40) as f32;
-            loop {
-                std::thread::sleep(std::time::Duration::from_millis(8));
-                if FADE_GEN.load(Ordering::SeqCst) != gen {
-                    return;
-                }
-                let elapsed = start.elapsed().as_secs_f32() * 1000.0;
-                let t = (elapsed / total).clamp(0.0, 1.0);
-                // Ease-out cubic: instant initial reveal, smooth tail
-                let ease = 1.0 - (1.0 - t).powi(3);
-                let alpha = ((start_alpha as f32) * (1.0 - ease)).round().clamp(0.0, 255.0) as u8;
-                unsafe {
-                    let _ = SetLayeredWindowAttributes(curtain as HWND, 0, alpha, LWA_ALPHA_U32);
-                }
-                if t >= 1.0 {
-                    break;
-                }
-            }
-            if FADE_GEN.load(Ordering::SeqCst) == gen {
-                unsafe {
-                    let _ = SetLayeredWindowAttributes(curtain as HWND, 0, 0, LWA_ALPHA_U32);
-                    let _ = ShowWindowAsync(curtain as HWND, SW_HIDE);
-                }
-            }
-        });
-    }
-
     fn apply_dark_titlebar(hwnd: HWND) {
         unsafe {
             let dark: i32 = 1;
@@ -320,9 +179,7 @@ mod imp {
         match msg {
             WM_ERASEBKGND => 1,
             WM_SIZE => {
-                if !IN_FS_TRANSITION.load(Ordering::SeqCst) {
-                    layout_children(hwnd as isize);
-                }
+                layout_children(hwnd as isize);
                 0
             }
             WM_DESTROY => {
@@ -395,8 +252,6 @@ mod imp {
                 std::ptr::null(),
             );
             apply_dark_titlebar(hwnd);
-            set_dwm_transitions_disabled(hwnd, true);
-            let _ = ensure_curtain_hwnd();
             if !icon_handle.is_null() {
                 SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, icon_handle as isize);
                 SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, icon_handle as isize);
@@ -577,27 +432,7 @@ mod imp {
         HIDE_CHROME_FS.store(entering && hide_chrome, Ordering::SeqCst);
         CHROME_OVERLAY_EXTRA.store(0, Ordering::SeqCst);
 
-        // Keep Windows DWM animations off so border/size snaps happen in 0ms
-        set_dwm_transitions_disabled(hwnd, true);
-        IN_FS_TRANSITION.store(true, Ordering::SeqCst);
-
-        let mut fade_rect: Option<RECT> = None;
         unsafe {
-            let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-            let mut mi: MONITORINFO = std::mem::zeroed();
-            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-            let has_mon = GetMonitorInfoW(mon, &mut mi) != 0;
-            if has_mon {
-                fade_rect = Some(mi.rcMonitor);
-            }
-
-            // Cover the instant style/chrome swap behind a lightweight pass-through curtain
-            if let Some(mr) = fade_rect {
-                let start_alpha = if entering { 190 } else { 150 };
-                let duration_ms = if entering { 125 } else { 110 };
-                trigger_curtain_fade(mr, start_alpha, duration_ms);
-            }
-
             let style = GetWindowLongW(hwnd, GWL_STYLE);
             if entering {
                 if hide_chrome {
@@ -614,7 +449,10 @@ mod imp {
                         *g = Some(rc);
                     }
                 }
-                if has_mon {
+                let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                let mut mi: MONITORINFO = std::mem::zeroed();
+                mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                if GetMonitorInfoW(mon, &mut mi) != 0 {
                     SetWindowLongW(hwnd, GWL_STYLE, style & !(WS_OVERLAPPEDWINDOW as i32));
                     let mr = mi.rcMonitor;
                     SetWindowPos(
@@ -624,7 +462,7 @@ mod imp {
                         mr.top,
                         mr.right - mr.left,
                         mr.bottom - mr.top,
-                        SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOCOPYBITS,
+                        SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOZORDER,
                     );
                     IS_FULLSCREEN.store(true, Ordering::SeqCst);
                 }
@@ -639,12 +477,7 @@ mod imp {
                         0,
                         0,
                         0,
-                        SWP_NOMOVE
-                            | SWP_NOSIZE
-                            | SWP_NOOWNERZORDER
-                            | SWP_FRAMECHANGED
-                            | SWP_NOZORDER
-                            | SWP_NOCOPYBITS,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOZORDER,
                     );
                 } else {
                     let rc = PREV_RECT.lock().ok().and_then(|g| *g).unwrap_or(RECT {
@@ -660,14 +493,12 @@ mod imp {
                         rc.top,
                         (rc.right - rc.left).max(400),
                         (rc.bottom - rc.top).max(300),
-                        SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOCOPYBITS,
+                        SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOZORDER,
                     );
                 }
                 IS_FULLSCREEN.store(false, Ordering::SeqCst);
             }
         }
-        IN_FS_TRANSITION.store(false, Ordering::SeqCst);
-        // Layout chrome + active tab exactly once after the parent geometry has snapped
         layout_children(parent);
     }
 
