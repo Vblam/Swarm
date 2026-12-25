@@ -41,8 +41,8 @@ mod imp {
         RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowLongW,
         SetWindowPos, SetWindowsHookExW, ShowWindow, CW_USEDEFAULT, GWL_STYLE, HHOOK,
         HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE,
-        LR_LOADFROMFILE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-        SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_MAXIMIZE, SW_RESTORE, SW_SHOW, WH_KEYBOARD,
+        LR_LOADFROMFILE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOW, WH_KEYBOARD,
         WM_DESTROY, WM_ERASEBKGND, WM_SETICON, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
         WS_VISIBLE,
     };
@@ -75,7 +75,16 @@ mod imp {
         fn EndDeferWindowPos(hwin_pos_info: isize) -> i32;
     }
 
-    const WS_MAXIMIZE_I32: i32 = 0x0100_0000;
+    const GWL_EXSTYLE_I32: i32 = -20;
+    const WS_CAPTION_I32: i32 = 0x00C0_0000;
+    const WS_THICKFRAME_I32: i32 = 0x0004_0000;
+    const WS_EX_DLGMODALFRAME_I32: i32 = 0x0000_0001;
+    const WS_EX_WINDOWEDGE_I32: i32 = 0x0000_0100;
+    const WS_EX_CLIENTEDGE_I32: i32 = 0x0000_0200;
+    const WS_EX_STATICEDGE_I32: i32 = 0x0002_0000;
+    const WM_SYSCOMMAND_U32: u32 = 0x0112;
+    const SC_RESTORE_USIZE: usize = 0xF120;
+    const SC_MAXIMIZE_USIZE: usize = 0xF030;
     const SWP_HIDEWINDOW_U32: u32 = 0x0080;
     static IN_FS_TRANSITION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -478,11 +487,19 @@ mod imp {
         layout_children(parent);
     }
 
+    #[derive(Clone, Copy)]
+    struct SavedWindowInfo {
+        maximized: bool,
+        style: i32,
+        ex_style: i32,
+        window_rect: RECT,
+    }
+
     static IS_FULLSCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     static HIDE_CHROME_FS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    static WAS_MAXIMIZED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    static PREV_RECT: std::sync::Mutex<Option<RECT>> = std::sync::Mutex::new(None);
+    static SAVED_WINDOW_INFO: std::sync::Mutex<Option<SavedWindowInfo>> = std::sync::Mutex::new(None);
 
+    // 1-to-1 port of Chromium / Microsoft Edge's ui/views/win/fullscreen_handler.cc (SetFullscreenImpl)
     pub fn set_fullscreen(entering: bool, hide_chrome: bool) {
         let parent = PARENT_HWND.load(Ordering::SeqCst);
         if parent == 0 {
@@ -498,28 +515,57 @@ mod imp {
         IN_FS_TRANSITION.store(true, Ordering::SeqCst);
 
         unsafe {
-            let style = GetWindowLongW(hwnd, GWL_STYLE);
-            let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-            let mut mi: MONITORINFO = std::mem::zeroed();
-            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-            let has_mon = GetMonitorInfoW(mon, &mut mi) != 0;
-
             if entering {
-                if !was_fs {
-                    WAS_MAXIMIZED.store(IsZoomed(hwnd) != 0, Ordering::SeqCst);
-                    let mut rc = RECT { left: 80, top: 60, right: 1420, bottom: 900 };
-                    let _ = GetWindowRect(hwnd, &mut rc);
-                    if let Ok(mut g) = PREV_RECT.lock() {
-                        *g = Some(rc);
+                let saved = if !was_fs {
+                    let maximized = IsZoomed(hwnd) != 0;
+                    // Chromium/Edge forces maximized windows into restored state first so Windows DWM
+                    // immediately hides the taskbar and promotes borderless fullscreen cleanly.
+                    if maximized {
+                        SendMessageW(hwnd, WM_SYSCOMMAND_U32, SC_RESTORE_USIZE, 0);
                     }
-                }
-                if has_mon {
-                    // Strip both WS_OVERLAPPEDWINDOW and WS_MAXIMIZE so DWM doesn't fight a maximized borderless frame
-                    SetWindowLongW(
-                        hwnd,
-                        GWL_STYLE,
-                        style & !((WS_OVERLAPPEDWINDOW as i32) | WS_MAXIMIZE_I32),
-                    );
+                    let style = GetWindowLongW(hwnd, GWL_STYLE);
+                    let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE_I32);
+                    let mut window_rect = RECT { left: 80, top: 60, right: 1420, bottom: 900 };
+                    let _ = GetWindowRect(hwnd, &mut window_rect);
+                    let info = SavedWindowInfo {
+                        maximized,
+                        style,
+                        ex_style,
+                        window_rect,
+                    };
+                    if let Ok(mut g) = SAVED_WINDOW_INFO.lock() {
+                        *g = Some(info);
+                    }
+                    info
+                } else {
+                    SAVED_WINDOW_INFO.lock().ok().and_then(|g| *g).unwrap_or(SavedWindowInfo {
+                        maximized: false,
+                        style: GetWindowLongW(hwnd, GWL_STYLE),
+                        ex_style: GetWindowLongW(hwnd, GWL_EXSTYLE_I32),
+                        window_rect: RECT { left: 80, top: 60, right: 1420, bottom: 900 },
+                    })
+                };
+
+                // Exact Chromium/Edge style & ex_style masks
+                SetWindowLongW(
+                    hwnd,
+                    GWL_STYLE,
+                    saved.style & !(WS_CAPTION_I32 | WS_THICKFRAME_I32),
+                );
+                SetWindowLongW(
+                    hwnd,
+                    GWL_EXSTYLE_I32,
+                    saved.ex_style
+                        & !(WS_EX_DLGMODALFRAME_I32
+                            | WS_EX_WINDOWEDGE_I32
+                            | WS_EX_CLIENTEDGE_I32
+                            | WS_EX_STATICEDGE_I32),
+                );
+
+                let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                let mut mi: MONITORINFO = std::mem::zeroed();
+                mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                if GetMonitorInfoW(mon, &mut mi) != 0 {
                     let mr = mi.rcMonitor;
                     SetWindowPos(
                         hwnd,
@@ -528,52 +574,33 @@ mod imp {
                         mr.top,
                         mr.right - mr.left,
                         mr.bottom - mr.top,
-                        SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOZORDER,
+                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
                     );
-                    IS_FULLSCREEN.store(true, Ordering::SeqCst);
                 }
+                IS_FULLSCREEN.store(true, Ordering::SeqCst);
             } else if was_fs {
-                if WAS_MAXIMIZED.load(Ordering::SeqCst) {
-                    SetWindowLongW(
-                        hwnd,
-                        GWL_STYLE,
-                        style | (WS_OVERLAPPEDWINDOW as i32) | WS_MAXIMIZE_I32,
-                    );
-                    if has_mon {
-                        let wr = mi.rcWork;
-                        SetWindowPos(
-                            hwnd,
-                            std::ptr::null_mut(),
-                            wr.left,
-                            wr.top,
-                            wr.right - wr.left,
-                            wr.bottom - wr.top,
-                            SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOZORDER,
-                        );
-                    } else {
-                        ShowWindow(hwnd, SW_MAXIMIZE);
-                    }
-                } else {
-                    SetWindowLongW(
-                        hwnd,
-                        GWL_STYLE,
-                        (style | (WS_OVERLAPPEDWINDOW as i32)) & !WS_MAXIMIZE_I32,
-                    );
-                    let rc = PREV_RECT.lock().ok().and_then(|g| *g).unwrap_or(RECT {
-                        left: 80,
-                        top: 60,
-                        right: 1420,
-                        bottom: 900,
-                    });
-                    SetWindowPos(
-                        hwnd,
-                        std::ptr::null_mut(),
-                        rc.left,
-                        rc.top,
-                        (rc.right - rc.left).max(400),
-                        (rc.bottom - rc.top).max(300),
-                        SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOZORDER,
-                    );
+                let saved = SAVED_WINDOW_INFO.lock().ok().and_then(|g| *g).unwrap_or(SavedWindowInfo {
+                    maximized: false,
+                    style: (WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VISIBLE) as i32,
+                    ex_style: 0,
+                    window_rect: RECT { left: 80, top: 60, right: 1420, bottom: 900 },
+                });
+
+                SetWindowLongW(hwnd, GWL_STYLE, saved.style);
+                SetWindowLongW(hwnd, GWL_EXSTYLE_I32, saved.ex_style);
+
+                let rc = saved.window_rect;
+                SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    rc.left,
+                    rc.top,
+                    (rc.right - rc.left).max(400),
+                    (rc.bottom - rc.top).max(300),
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+                if saved.maximized {
+                    SendMessageW(hwnd, WM_SYSCOMMAND_U32, SC_MAXIMIZE_USIZE, 0);
                 }
                 IS_FULLSCREEN.store(false, Ordering::SeqCst);
             }
