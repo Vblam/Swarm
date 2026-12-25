@@ -34,18 +34,18 @@ use cef::rc::Rc;
 use cef::{
     browser_host_create_browser, execute_process, initialize, post_task, run_message_loop,
     shutdown, wrap_app, wrap_browser_process_handler, wrap_client, wrap_display_handler,
-    wrap_download_handler, wrap_life_span_handler, wrap_load_handler, wrap_request_handler,
+    wrap_download_handler, wrap_life_span_handler, wrap_load_handler, wrap_permission_handler, wrap_request_handler,
     wrap_resource_request_handler, wrap_task, App, BeforeDownloadCallback, Browser,
     BrowserProcessHandler, BrowserSettings as CefBrowserSettings, Callback, CefString, Client,
     CommandLine, DictionaryValue, DisplayHandler, DownloadHandler, DownloadItem,
     DownloadItemCallback, Frame, ImplApp, ImplBeforeDownloadCallback, ImplBrowser,
     ImplBrowserHost, ImplBrowserProcessHandler, ImplClient, ImplDisplayHandler,
-    ImplDownloadHandler, ImplDownloadItem, ImplDownloadItemCallback, ImplFrame, ImplLifeSpanHandler, ImplLoadHandler,
+    ImplDownloadHandler, ImplDownloadItem, ImplDownloadItemCallback, ImplFrame, ImplLifeSpanHandler, ImplLoadHandler, ImplPermissionHandler, ImplPermissionPromptCallback,
     ImplRequest, ImplRequestHandler, ImplResourceRequestHandler, ImplTask, LifeSpanHandler,
-    LoadHandler, PopupFeatures, Rect, Request, RequestHandler, ResourceRequestHandler,
+    LoadHandler, PermissionHandler, PermissionPromptCallback, PermissionRequestResult, PopupFeatures, Rect, Request, RequestHandler, ResourceRequestHandler,
     ReturnValue, RuntimeStyle, Settings as CefSettings, Task, ThreadId, TransitionType,
     WindowInfo, WindowOpenDisposition, WrapApp, WrapBrowserProcessHandler, WrapClient,
-    WrapDisplayHandler, WrapDownloadHandler, WrapLifeSpanHandler, WrapLoadHandler,
+    WrapDisplayHandler, WrapDownloadHandler, WrapLifeSpanHandler, WrapLoadHandler, WrapPermissionHandler,
     WrapRequestHandler, WrapResourceRequestHandler, WrapTask,
 };
 use local_api::{DownloadEntry, SharedAppState, TabSummary, UiCommand};
@@ -750,6 +750,30 @@ wrap_task! {
                         if let Some(frame) = b.main_frame() {
                             let js = CefString::from(privacy::MINI_CALCULATOR_SCRIPT);
                             let u = CefString::from("swarm://mini_calc.js");
+                            frame.execute_java_script(Some(&js), Some(&u), 0);
+                        }
+                    }
+                }
+                UiCommand::ToggleScratchpad => {
+                    if let Some(b) = active_browser(&self.rt) {
+                        if let Some(frame) = b.main_frame() {
+                            let js = CefString::from(privacy::SCRATCHPAD_SCRIPT);
+                            let u = CefString::from("swarm://scratchpad.js");
+                            frame.execute_java_script(Some(&js), Some(&u), 0);
+                        }
+                    }
+                }
+                UiCommand::CopyCleanUrl => {
+                    if let Some(b) = active_browser(&self.rt) {
+                        if let Some(frame) = b.main_frame() {
+                            let raw = CefString::from(&frame.url()).to_string();
+                            let clean = privacy::strip_tracking_url(&raw);
+                            let clean_json = serde_json::to_string(&clean).unwrap_or_else(|_| """".to_string());
+                            let code = format!(
+                                "(() => {{ const u = {clean_json}; try {{ navigator.clipboard.writeText(u); }} catch (_) {{}} let el = document.getElementById('__swarm_clean_toast'); if (!el) {{ el = document.createElement('div'); el.id = '__swarm_clean_toast'; el.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:2147483647;background:rgba(15,18,26,0.94);color:#53fc18;border:1px solid rgba(145,70,255,0.5);border-radius:10px;padding:7px 14px;font:600 12px "Segoe UI",system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.45);pointer-events:none;'; (document.body || document.documentElement).appendChild(el); }} el.textContent = 'Copied clean URL'; el.style.opacity = '1'; clearTimeout(el.__t); el.__t = setTimeout(() => {{ el.style.opacity = '0'; }}, 1700); }})();"
+                            );
+                            let js = CefString::from(code.as_str());
+                            let u = CefString::from("swarm://copy_clean_url.js");
                             frame.execute_java_script(Some(&js), Some(&u), 0);
                         }
                     }
@@ -1676,6 +1700,9 @@ wrap_load_handler! {
                 let aud_cs = CefString::from(privacy::AUDIO_DETECT_SCRIPT);
                 let aud_url = CefString::from("swarm://audio_detect.js");
                 frame.execute_java_script(Some(&aud_cs), Some(&aud_url), 0);
+                let sv_cs = CefString::from(privacy::SHIFT_SCROLL_VOLUME_SCRIPT);
+                let sv_url = CefString::from("swarm://shift_scroll_vol.js");
+                frame.execute_java_script(Some(&sv_cs), Some(&sv_url), 0);
                 if !is_auth_host(&url) {
                     let ctx_script = privacy::custom_context_menu_script(&settings.search_engine);
                     let ctx_cs = CefString::from(ctx_script.as_str());
@@ -1885,6 +1912,32 @@ wrap_life_span_handler! {
     }
 }
 
+
+wrap_permission_handler! {
+    struct SwarmPermissionHandler {}
+
+    impl PermissionHandler {
+        fn on_show_permission_prompt(
+            &self,
+            _browser: Option<&mut Browser>,
+            _prompt_id: u64,
+            _requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
+            callback: Option<&mut PermissionPromptCallback>,
+        ) -> i32 {
+            // CEF_PERMISSION_TYPE_POINTER_LOCK = 1 << 17 (required for FPS browser games in Alloy style)
+            const CEF_PERMISSION_TYPE_POINTER_LOCK: u32 = 1 << 17;
+            if (requested_permissions & CEF_PERMISSION_TYPE_POINTER_LOCK) != 0 {
+                if let Some(cb) = callback {
+                    cb.cont(PermissionRequestResult::ACCEPT);
+                }
+                return 1;
+            }
+            0
+        }
+    }
+}
+
 wrap_client! {
     struct SwarmClient {
         rt: SharedRuntime,
@@ -1926,6 +1979,14 @@ wrap_client! {
                 None
             } else {
                 Some(SwarmDownloadHandler::new(self.rt.clone(), self.tab_id))
+            }
+        }
+
+        fn permission_handler(&self) -> Option<PermissionHandler> {
+            if self.is_chrome {
+                None
+            } else {
+                Some(SwarmPermissionHandler::new())
             }
         }
     }

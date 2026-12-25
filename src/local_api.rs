@@ -127,6 +127,8 @@ pub enum UiCommand {
     FindInPage,
     TogglePiP,
     ToggleCalc,
+    ToggleScratchpad,
+    CopyCleanUrl,
     ToggleFullscreen,
     ExitFullscreen,
     OpenHistory,

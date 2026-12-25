@@ -1314,3 +1314,89 @@ pub const MINI_CALCULATOR_SCRIPT: &str = r#"(() => {
   (document.body || document.documentElement).appendChild(wrap);
   inp.focus();
 })();"#;
+
+pub const SCRATCHPAD_SCRIPT: &str = r#"(() => {
+  const existing = document.getElementById('__swarm_scratchpad');
+  if (existing) { existing.remove(); return; }
+
+  const KEY = 'swarm_scratchpad_' + (location.hostname || 'global');
+  const wrap = document.createElement('div');
+  wrap.id = '__swarm_scratchpad';
+  wrap.style.cssText = 'position:fixed;bottom:24px;right:24px;z-index:2147483647;width:300px;height:210px;display:flex;flex-direction:column;gap:6px;padding:10px;border-radius:14px;background:rgba(12,15,24,0.90);backdrop-filter:blur(14px);color:#f3f4f6;border:1px solid rgba(83,252,24,0.35);box-shadow:0 18px 42px rgba(0,0,0,0.62);font:500 13px "Segoe UI",system-ui,sans-serif;';
+
+  const hdr = document.createElement('div');
+  hdr.style.cssText = 'display:flex;align-items:center;justify-content:space-between;cursor:grab;padding-bottom:4px;border-bottom:1px solid rgba(255,255,255,0.09);';
+  hdr.innerHTML = '<span style="font-size:12px;font-weight:700;color:#86efac;">Swarm Notes <span style="font-weight:500;color:#64748b;">(Alt+N)</span></span><button data-act="close" title="Close (Esc)" style="background:transparent;border:0;color:#94a3b8;cursor:pointer;font-size:14px;padding:0 4px;">✕</button>';
+
+  const area = document.createElement('textarea');
+  area.placeholder = 'Quick note for this site (auto-saved locally)...';
+  area.spellcheck = false;
+  area.style.cssText = 'flex:1;width:100%;box-sizing:border-box;resize:none;background:rgba(0,0,0,0.40);color:#e2e8f0;border:1px solid rgba(255,255,255,0.12);border-radius:9px;padding:8px;outline:none;font:500 12.5px "Segoe UI",system-ui,sans-serif;line-height:1.45;';
+  try { area.value = localStorage.getItem(KEY) || ''; } catch (_) {}
+
+  area.addEventListener('input', () => {
+    try { localStorage.setItem(KEY, area.value); } catch (_) {}
+  });
+  area.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); wrap.remove(); }
+  });
+  hdr.querySelector('[data-act="close"]').onclick = () => wrap.remove();
+
+  hdr.addEventListener('pointerdown', (e) => {
+    if (e.target && e.target.getAttribute && e.target.getAttribute('data-act') === 'close') return;
+    e.preventDefault();
+    const r = wrap.getBoundingClientRect();
+    const ox = e.clientX - r.left;
+    const oy = e.clientY - r.top;
+    hdr.setPointerCapture(e.pointerId);
+    const onMove = (ev) => {
+      wrap.style.left = Math.max(8, Math.min(window.innerWidth - wrap.offsetWidth - 8, ev.clientX - ox)) + 'px';
+      wrap.style.top = Math.max(8, Math.min(window.innerHeight - wrap.offsetHeight - 8, ev.clientY - oy)) + 'px';
+      wrap.style.right = 'auto';
+      wrap.style.bottom = 'auto';
+    };
+    const onUp = () => {
+      hdr.removeEventListener('pointermove', onMove);
+      hdr.removeEventListener('pointerup', onUp);
+    };
+    hdr.addEventListener('pointermove', onMove);
+    hdr.addEventListener('pointerup', onUp);
+  });
+
+  wrap.append(hdr, area);
+  (document.body || document.documentElement).appendChild(wrap);
+  area.focus();
+})();"#;
+
+pub const SHIFT_SCROLL_VOLUME_SCRIPT: &str = r#"(() => {
+  if (window.__swarmShiftScrollVol) return;
+  window.__swarmShiftScrollVol = true;
+
+  const showHud = (pct) => {
+    let el = document.getElementById('__swarm_vol_hud');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = '__swarm_vol_hud';
+      el.style.cssText = 'position:fixed;top:24px;left:50%;transform:translateX(-50%);z-index:2147483647;background:rgba(12,15,24,0.88);backdrop-filter:blur(8px);color:#f8fafc;border:1px solid rgba(145,70,255,0.55);border-radius:999px;padding:6px 14px;font:700 12.5px "Segoe UI",system-ui,sans-serif;pointer-events:none;transition:opacity 160ms ease;';
+      (document.body || document.documentElement).appendChild(el);
+    }
+    el.textContent = 'Volume ' + pct + '%';
+    el.style.opacity = '1';
+    clearTimeout(el.__t);
+    el.__t = setTimeout(() => { el.style.opacity = '0'; }, 900);
+  };
+
+  window.addEventListener('wheel', (e) => {
+    if (!e.shiftKey) return;
+    const vid = (e.target && e.target.closest && e.target.closest('video, audio')) ||
+                (document.querySelector('video') && e.target && e.target.closest && e.target.closest('.video-player, .html5-video-player') ? document.querySelector('video') : null);
+    if (!vid) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const delta = e.deltaY < 0 ? 0.05 : -0.05;
+    const next = Math.max(0, Math.min(1, (vid.volume || 0) + delta));
+    vid.muted = next === 0;
+    vid.volume = next;
+    showHud(Math.round(next * 100));
+  }, { passive: false, capture: true });
+})();"#;

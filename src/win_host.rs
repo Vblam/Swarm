@@ -122,6 +122,7 @@ mod imp {
                     0x4B => Some(UiCommand::OpenCommandPalette),       // Ctrl+K
                     0x52 => Some(UiCommand::Reload),                   // Ctrl+R
                     0x46 => Some(UiCommand::FindInPage),               // Ctrl+F
+                    0x43 if shift => Some(UiCommand::CopyCleanUrl),    // Ctrl+Shift+C
                     0x48 => Some(UiCommand::OpenHistory),              // Ctrl+H
                     0x4A => Some(UiCommand::OpenDownloads),            // Ctrl+J
                     0x44 if shift => Some(UiCommand::ToggleForceDark), // Ctrl+Shift+D
@@ -144,6 +145,7 @@ mod imp {
                     0x44 => Some(UiCommand::FocusAddressBar), // Alt+D
                     0x50 => Some(UiCommand::TogglePiP),       // Alt+P
                     0x43 => Some(UiCommand::ToggleCalc),      // Alt+C
+                    0x4E => Some(UiCommand::ToggleScratchpad), // Alt+N
                     _ => None,
                 }
             } else if !ctrl && !alt && vk == VK_F5 {
