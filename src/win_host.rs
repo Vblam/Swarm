@@ -59,6 +59,26 @@ mod imp {
         ) -> i32;
     }
 
+    #[link(name = "user32")]
+    extern "system" {
+        fn BeginDeferWindowPos(n_num_windows: i32) -> isize;
+        fn DeferWindowPos(
+            hwin_pos_info: isize,
+            hwnd: HWND,
+            hwnd_insert_after: HWND,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> isize;
+        fn EndDeferWindowPos(hwin_pos_info: isize) -> i32;
+    }
+
+    const WS_MAXIMIZE_I32: i32 = 0x0100_0000;
+    const SWP_HIDEWINDOW_U32: u32 = 0x0080;
+    static IN_FS_TRANSITION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
     fn apply_dark_titlebar(hwnd: HWND) {
         unsafe {
             let dark: i32 = 1;
@@ -179,7 +199,9 @@ mod imp {
         match msg {
             WM_ERASEBKGND => 1,
             WM_SIZE => {
-                layout_children(hwnd as isize);
+                if !IN_FS_TRANSITION.load(Ordering::SeqCst) {
+                    layout_children(hwnd as isize);
+                }
                 0
             }
             WM_DESTROY => {
@@ -290,8 +312,58 @@ mod imp {
         let ch = if hide_chrome { 0 } else { current_chrome_height() };
         let extra = if hide_chrome { 0 } else { CHROME_OVERLAY_EXTRA.load(Ordering::SeqCst).clamp(0, 360) };
         let active = ACTIVE_TAB_HWND.load(Ordering::SeqCst);
-        if active != 0 {
-            unsafe {
+        let chrome = CHROME_HWND.load(Ordering::SeqCst);
+        let count = (active != 0) as i32 + (chrome != 0) as i32;
+        if count == 0 {
+            return;
+        }
+        unsafe {
+            let mut hdwp = BeginDeferWindowPos(count);
+            if hdwp != 0 {
+                if active != 0 {
+                    hdwp = DeferWindowPos(
+                        hdwp,
+                        active as HWND,
+                        std::ptr::null_mut(),
+                        0,
+                        ch,
+                        w,
+                        (h - ch).max(1),
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+                if chrome != 0 && hdwp != 0 {
+                    if hide_chrome {
+                        hdwp = DeferWindowPos(
+                            hdwp,
+                            chrome as HWND,
+                            std::ptr::null_mut(),
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW_U32,
+                        );
+                    } else {
+                        hdwp = DeferWindowPos(
+                            hdwp,
+                            chrome as HWND,
+                            std::ptr::null_mut(),
+                            0,
+                            0,
+                            w,
+                            (ch + extra).min(h.max(ch)),
+                            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                        );
+                    }
+                }
+                if hdwp != 0 {
+                    let _ = EndDeferWindowPos(hdwp);
+                    return;
+                }
+            }
+            // Fallback if DeferWindowPos fails
+            if active != 0 {
                 SetWindowPos(
                     active as HWND,
                     std::ptr::null_mut(),
@@ -302,10 +374,7 @@ mod imp {
                     SWP_NOZORDER | SWP_NOACTIVATE,
                 );
             }
-        }
-        let chrome = CHROME_HWND.load(Ordering::SeqCst);
-        if chrome != 0 {
-            unsafe {
+            if chrome != 0 {
                 if hide_chrome {
                     ShowWindow(chrome as HWND, SW_HIDE);
                 } else {
@@ -371,11 +440,6 @@ mod imp {
         let _ = SetWindowRgn(chrome, 0, 1);
     }
 
-    #[allow(dead_code)]
-    pub fn set_chrome_overlay_extra(extra: i32) {
-        set_chrome_overlay_rect(extra, None);
-    }
-
     pub fn set_chrome_overlay_rect(extra: i32, rect: Option<(i32, i32, i32, i32)>) {
         let clamped = extra.clamp(0, 360);
         CHROME_OVERLAY_EXTRA.store(clamped, Ordering::SeqCst);
@@ -431,16 +495,16 @@ mod imp {
         }
         HIDE_CHROME_FS.store(entering && hide_chrome, Ordering::SeqCst);
         CHROME_OVERLAY_EXTRA.store(0, Ordering::SeqCst);
+        IN_FS_TRANSITION.store(true, Ordering::SeqCst);
 
         unsafe {
             let style = GetWindowLongW(hwnd, GWL_STYLE);
+            let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut mi: MONITORINFO = std::mem::zeroed();
+            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            let has_mon = GetMonitorInfoW(mon, &mut mi) != 0;
+
             if entering {
-                if hide_chrome {
-                    let chrome = CHROME_HWND.load(Ordering::SeqCst);
-                    if chrome != 0 {
-                        ShowWindow(chrome as HWND, SW_HIDE);
-                    }
-                }
                 if !was_fs {
                     WAS_MAXIMIZED.store(IsZoomed(hwnd) != 0, Ordering::SeqCst);
                     let mut rc = RECT { left: 80, top: 60, right: 1420, bottom: 900 };
@@ -449,11 +513,13 @@ mod imp {
                         *g = Some(rc);
                     }
                 }
-                let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-                let mut mi: MONITORINFO = std::mem::zeroed();
-                mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-                if GetMonitorInfoW(mon, &mut mi) != 0 {
-                    SetWindowLongW(hwnd, GWL_STYLE, style & !(WS_OVERLAPPEDWINDOW as i32));
+                if has_mon {
+                    // Strip both WS_OVERLAPPEDWINDOW and WS_MAXIMIZE so DWM doesn't fight a maximized borderless frame
+                    SetWindowLongW(
+                        hwnd,
+                        GWL_STYLE,
+                        style & !((WS_OVERLAPPEDWINDOW as i32) | WS_MAXIMIZE_I32),
+                    );
                     let mr = mi.rcMonitor;
                     SetWindowPos(
                         hwnd,
@@ -467,19 +533,32 @@ mod imp {
                     IS_FULLSCREEN.store(true, Ordering::SeqCst);
                 }
             } else if was_fs {
-                SetWindowLongW(hwnd, GWL_STYLE, style | (WS_OVERLAPPEDWINDOW as i32));
                 if WAS_MAXIMIZED.load(Ordering::SeqCst) {
-                    ShowWindow(hwnd, SW_MAXIMIZE);
-                    SetWindowPos(
+                    SetWindowLongW(
                         hwnd,
-                        std::ptr::null_mut(),
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOZORDER,
+                        GWL_STYLE,
+                        style | (WS_OVERLAPPEDWINDOW as i32) | WS_MAXIMIZE_I32,
                     );
+                    if has_mon {
+                        let wr = mi.rcWork;
+                        SetWindowPos(
+                            hwnd,
+                            std::ptr::null_mut(),
+                            wr.left,
+                            wr.top,
+                            wr.right - wr.left,
+                            wr.bottom - wr.top,
+                            SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOZORDER,
+                        );
+                    } else {
+                        ShowWindow(hwnd, SW_MAXIMIZE);
+                    }
                 } else {
+                    SetWindowLongW(
+                        hwnd,
+                        GWL_STYLE,
+                        (style | (WS_OVERLAPPEDWINDOW as i32)) & !WS_MAXIMIZE_I32,
+                    );
                     let rc = PREV_RECT.lock().ok().and_then(|g| *g).unwrap_or(RECT {
                         left: 80,
                         top: 60,
@@ -499,6 +578,7 @@ mod imp {
                 IS_FULLSCREEN.store(false, Ordering::SeqCst);
             }
         }
+        IN_FS_TRANSITION.store(false, Ordering::SeqCst);
         layout_children(parent);
     }
 
@@ -607,7 +687,6 @@ mod imp {
 mod imp {
     pub fn create_main_window(_show_bookmarks_bar: bool) -> isize { 0 }
     pub fn client_size(_parent_hwnd: isize) -> (i32, i32) { (1340, 840) }
-    pub fn set_chrome_overlay_extra(_extra: i32) {}
     pub fn set_chrome_overlay_rect(_extra: i32, _rect: Option<(i32, i32, i32, i32)>) {}
     pub fn set_chrome_height(_height: i32) {}
     pub fn set_chrome_hwnd(_hwnd: isize) {}

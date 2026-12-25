@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use crate::settings::data_dir;
 use std::fs;
 use std::path::PathBuf;
@@ -26,21 +25,3 @@ pub fn discover_unpacked_extensions() -> Vec<PathBuf> {
         .collect()
 }
 
-pub fn list_extension_names() -> Vec<String> {
-    discover_unpacked_extensions()
-        .into_iter()
-        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
-        .collect()
-}
-
-pub fn open_extensions_folder() {
-    let dir = extensions_dir();
-    #[cfg(target_os = "windows")]
-    {
-        let _ = std::process::Command::new("explorer").arg(dir).spawn();
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = dir;
-    }
-}

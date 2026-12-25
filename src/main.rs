@@ -13,8 +13,6 @@ mod adblock_engine;
 mod bookmarks;
 mod cef_flags;
 mod chrome_ui;
-#[allow(dead_code)]
-mod downloads;
 mod extensions;
 mod history;
 mod local_api;
@@ -1655,96 +1653,78 @@ wrap_load_handler! {
                 return;
             }
 
-            let vk_cs = CefString::from(privacy::VIDEO_KEYS_SCRIPT);
-            let vk_url = CefString::from("swarm://video_keys.js");
-            frame.execute_java_script(Some(&vk_cs), Some(&vk_url), 0);
-
             let settings = match self.rt.app_state.lock() {
                 Ok(st) => st.settings.clone(),
                 Err(_) => return,
             };
 
-            if settings.enable_adblock && url.contains("youtube.com") {
-                let is_wl = self
-                    .rt
-                    .adblock
-                    .lock()
-                    .map(|ab| ab.is_whitelisted(&url))
-                    .unwrap_or(false);
-                if !is_wl {
-                    let yt_cs = CefString::from(privacy::YOUTUBE_ADBLOCK_SCRIPT);
-                    let yt_url = CefString::from("swarm://yt_adblock.js");
-                    frame.execute_java_script(Some(&yt_cs), Some(&yt_url), 0);
+            // Batch always-on lightweight helpers into 1 IPC call instead of 3+ separate V8 compiles
+            let mut core_bundle = String::with_capacity(
+                privacy::VIDEO_KEYS_SCRIPT.len()
+                    + privacy::AUDIO_DETECT_SCRIPT.len()
+                    + privacy::SHIFT_SCROLL_VOLUME_SCRIPT.len()
+                    + 64,
+            );
+            core_bundle.push_str(privacy::VIDEO_KEYS_SCRIPT);
+            core_bundle.push(';');
+            core_bundle.push_str(privacy::AUDIO_DETECT_SCRIPT);
+            core_bundle.push(';');
+            core_bundle.push_str(privacy::SHIFT_SCROLL_VOLUME_SCRIPT);
+            if settings.ui_sounds_enabled && settings.ui_sound_typing {
+                core_bundle.push(';');
+                core_bundle.push_str(&privacy::typing_sfx_script(
+                    &settings.ui_sounds_pack,
+                    settings.ui_sounds_volume,
+                ));
+            }
+            let core_cs = CefString::from(core_bundle.as_str());
+            let core_url = CefString::from("swarm://core_helpers.js");
+            frame.execute_java_script(Some(&core_cs), Some(&core_url), 0);
+
+            if !is_auth_host(&url) {
+                let ctx_script = privacy::custom_context_menu_script(&settings.search_engine);
+                let ctx_cs = CefString::from(ctx_script.as_str());
+                let ctx_url = CefString::from("swarm://ctx_menu.js");
+                frame.execute_java_script(Some(&ctx_cs), Some(&ctx_url), 0);
+            }
+
+            let is_yt = url.contains("youtube.com");
+            let is_tw = url.contains("twitch.tv");
+            if is_yt {
+                if settings.enable_sponsorblock {
+                    let sb_cs = CefString::from(privacy::SPONSORBLOCK_SCRIPT);
+                    let sb_url = CefString::from("swarm://sponsorblock.js");
+                    frame.execute_java_script(Some(&sb_cs), Some(&sb_url), 0);
                 }
-            }
-            if settings.enable_sponsorblock && url.contains("youtube.com") {
-                let sb_cs = CefString::from(privacy::SPONSORBLOCK_SCRIPT);
-                let sb_url = CefString::from("swarm://sponsorblock.js");
-                frame.execute_java_script(Some(&sb_cs), Some(&sb_url), 0);
-            }
-            if url.contains("youtube.com") {
                 let ysk_cs = CefString::from(privacy::YOUTUBE_SHORTCUTS_FIX_SCRIPT);
                 let ysk_url = CefString::from("swarm://yt_shortcuts.js");
                 frame.execute_java_script(Some(&ysk_cs), Some(&ysk_url), 0);
-            }
-            if settings.youtube_auto_max_quality && url.contains("youtube.com") {
-                let q_cs = CefString::from(privacy::YOUTUBE_AUTO_QUALITY_SCRIPT);
-                let q_url = CefString::from("swarm://yt_auto_quality.js");
-                frame.execute_java_script(Some(&q_cs), Some(&q_url), 0);
-            }
-            if settings.enable_adblock && settings.enable_twitch_adblock && url.contains("twitch.tv") {
-                let is_wl = self
-                    .rt
-                    .adblock
-                    .lock()
-                    .map(|ab| ab.is_whitelisted(&url))
-                    .unwrap_or(false);
-                if !is_wl {
-                    let tw_cs = CefString::from(privacy::TWITCH_ADBLOCK_SCRIPT);
-                    let tw_url = CefString::from("swarm://tw_adblock.js");
-                    frame.execute_java_script(Some(&tw_cs), Some(&tw_url), 0);
+                if settings.youtube_auto_max_quality {
+                    let q_cs = CefString::from(privacy::YOUTUBE_AUTO_QUALITY_SCRIPT);
+                    let q_url = CefString::from("swarm://yt_auto_quality.js");
+                    frame.execute_java_script(Some(&q_cs), Some(&q_url), 0);
+                }
+            } else if is_tw {
+                if settings.enable_seventv {
+                    let sv_cs = CefString::from(SEVENTV_SCRIPT);
+                    let sv_url = CefString::from("swarm://seventv.js");
+                    frame.execute_java_script(Some(&sv_cs), Some(&sv_url), 0);
+                }
+                if settings.enable_twitch_autoclaim {
+                    let tc_cs = CefString::from(privacy::TWITCH_AUTOCLAIM_SCRIPT);
+                    let tc_url = CefString::from("swarm://twitch_autoclaim.js");
+                    frame.execute_java_script(Some(&tc_cs), Some(&tc_url), 0);
                 }
             }
-            if let Ok(parsed) = url::Url::parse(&url) {
-                if let Some(host) = parsed.host_str().map(|h| h.to_lowercase()) {
-                    if settings.force_dark_sites.iter().any(|d| d == &host) {
-                        let dk_cs = CefString::from(privacy::FORCE_DARK_APPLY_SCRIPT);
-                        let dk_url = CefString::from("swarm://force_dark.js");
-                        frame.execute_java_script(Some(&dk_cs), Some(&dk_url), 0);
-                    }
-                }
-            }
-            if (url.starts_with("http://") || url.starts_with("https://")) && !url.starts_with("http://127.0.0.1:") {
-                let aud_cs = CefString::from(privacy::AUDIO_DETECT_SCRIPT);
-                let aud_url = CefString::from("swarm://audio_detect.js");
-                frame.execute_java_script(Some(&aud_cs), Some(&aud_url), 0);
-                let sv_cs = CefString::from(privacy::SHIFT_SCROLL_VOLUME_SCRIPT);
-                let sv_url = CefString::from("swarm://shift_scroll_vol.js");
-                frame.execute_java_script(Some(&sv_cs), Some(&sv_url), 0);
-                if settings.ui_sounds_enabled && settings.ui_sound_typing {
-                    let ts_code = privacy::typing_sfx_script(&settings.ui_sounds_pack, settings.ui_sounds_volume);
-                    let ts_cs = CefString::from(ts_code.as_str());
-                    let ts_url = CefString::from("swarm://typing_sfx.js");
-                    frame.execute_java_script(Some(&ts_cs), Some(&ts_url), 0);
-                }
-                if !is_auth_host(&url) {
-                    let ctx_script = privacy::custom_context_menu_script(&settings.search_engine);
-                    let ctx_cs = CefString::from(ctx_script.as_str());
-                    let ctx_url = CefString::from("swarm://ctx_menu.js");
-                    frame.execute_java_script(Some(&ctx_cs), Some(&ctx_url), 0);
-                }
-            }
-            if settings.enable_seventv && url.contains("twitch.tv") {
-                let sv_cs = CefString::from(SEVENTV_SCRIPT);
-                let sv_url = CefString::from("swarm://seventv.js");
-                frame.execute_java_script(Some(&sv_cs), Some(&sv_url), 0);
-            }
-            if settings.enable_twitch_autoclaim && url.contains("twitch.tv") {
-                let tc_cs = CefString::from(privacy::TWITCH_AUTOCLAIM_SCRIPT);
-                let tc_url = CefString::from("swarm://twitch_autoclaim.js");
-                frame.execute_java_script(Some(&tc_cs), Some(&tc_url), 0);
-            }
-            if settings.enable_cookie_dismisser {
+
+            // Skip cookie-banner DOM observer on major sites that don't need it
+            if settings.enable_cookie_dismisser
+                && !is_tw
+                && !is_yt
+                && !url.contains("kick.com")
+                && !url.contains("github.com")
+                && !url.contains("discord.com")
+            {
                 let cd_cs = CefString::from(privacy::COOKIE_DISMISSER_SCRIPT);
                 let cd_url = CefString::from("swarm://cookie_dismisser.js");
                 frame.execute_java_script(Some(&cd_cs), Some(&cd_url), 0);

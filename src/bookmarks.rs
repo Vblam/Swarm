@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use crate::settings::data_dir;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -46,31 +45,6 @@ pub fn load_bookmarks() -> Vec<BookmarkItem> {
 pub fn save_bookmarks(items: &[BookmarkItem]) {
     if let Ok(json) = serde_json::to_string_pretty(items) {
         let _ = fs::write(bookmarks_path(), json);
-    }
-}
-
-pub fn toggle_bookmark(items: &mut Vec<BookmarkItem>, title: &str, url: &str) -> bool {
-    let trimmed_url = url.trim();
-    if trimmed_url.is_empty() || trimmed_url.starts_with("swarm://") || trimmed_url.starts_with("data:") {
-        return false;
-    }
-    if let Some(idx) = items.iter().position(|b| b.url == trimmed_url) {
-        items.remove(idx);
-        save_bookmarks(items);
-        false
-    } else {
-        let clean_title = if title.trim().is_empty() {
-            trimmed_url.to_string()
-        } else {
-            title.trim().chars().take(48).collect()
-        };
-        items.push(BookmarkItem {
-            id: Uuid::new_v4().to_string(),
-            title: clean_title,
-            url: trimmed_url.to_string(),
-        });
-        save_bookmarks(items);
-        true
     }
 }
 
