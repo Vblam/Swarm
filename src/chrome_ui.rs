@@ -458,6 +458,42 @@ let activeTabId = 0;
 let lastActiveUrl = "";
 let lastTabsSig = "";
 let lastBmSig = "";
+
+let uiSoundsCfg = {{ enabled: false, volume: 35, pack: 'soft', tab_open: true, tab_close: true, tab_switch: true, click: true }};
+let sfxCtx = null;
+function playSfx(kind) {{
+  if (!uiSoundsCfg || !uiSoundsCfg.enabled) return;
+  if (kind === 'open' && !uiSoundsCfg.tab_open) return;
+  if (kind === 'close' && !uiSoundsCfg.tab_close) return;
+  if (kind === 'switch' && !uiSoundsCfg.tab_switch) return;
+  if (kind === 'click' && !uiSoundsCfg.click) return;
+  try {{
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    if (!sfxCtx) sfxCtx = new Ctx();
+    if (sfxCtx.state === 'suspended') sfxCtx.resume();
+    const vol = Math.max(0.005, Math.min(1, (uiSoundsCfg.volume ?? 35) / 100)) * 0.22;
+    const pack = uiSoundsCfg.pack || 'soft';
+    const now = sfxCtx.currentTime;
+    const osc = sfxCtx.createOscillator();
+    const gain = sfxCtx.createGain();
+    osc.type = pack === 'mechanical' ? 'square' : pack === 'cyber' ? 'sawtooth' : pack === 'glass' ? 'sine' : 'triangle';
+    const map = {{
+      soft:       {{ open: [420, 620, 0.075], close: [480, 290, 0.07], switch: [520, 590, 0.045], click: [460, 500, 0.035] }},
+      mechanical: {{ open: [340, 210, 0.035], close: [260, 140, 0.04], switch: [390, 250, 0.025], click: [320, 190, 0.022] }},
+      glass:      {{ open: [880, 1280, 0.09], close: [920, 620, 0.08], switch: [1040, 1180, 0.055], click: [960, 1080, 0.04] }},
+      cyber:      {{ open: [440, 880, 0.08],  close: [640, 240, 0.08], switch: [540, 720, 0.05],  click: [500, 640, 0.04] }},
+    }};
+    const [f0, f1, dur] = (map[pack] || map.soft)[kind] || [460, 540, 0.04];
+    osc.frequency.setValueAtTime(f0, now);
+    osc.frequency.exponentialRampToValueAtTime(f1, now + dur * 0.8);
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(gain); gain.connect(sfxCtx.destination);
+    osc.start(now); osc.stop(now + dur + 0.01);
+  }} catch (_) {{}}
+}}
+
 let draggedTabId = 0;
 let tabMenuTarget = null;
 let latestTabsCache = [];
@@ -631,7 +667,7 @@ function renderTabs(data) {{
         e.preventDefault();
         openTabMenu(t, e.clientX, e.clientY);
       }};
-      el.onclick = () => api('POST', '/api/tabs/switch', {{ id: t.id }}).then(refresh);
+      el.onclick = () => {{ playSfx('switch'); api('POST', '/api/tabs/switch', {{ id: t.id }}).then(refresh); }};
       el.onmousedown = (e) => {{
         if (e.button === 1) {{
           e.preventDefault();
@@ -646,7 +682,7 @@ function renderTabs(data) {{
           if (!window.__swarmClosingTabs) window.__swarmClosingTabs = new Set();
           window.__swarmClosingTabs.add(t.id);
           setTimeout(() => window.__swarmClosingTabs && window.__swarmClosingTabs.delete(t.id), 1200);
-          api('POST', '/api/tabs/close', {{ id: t.id }}).then(refresh);
+          playSfx('close'); api('POST', '/api/tabs/close', {{ id: t.id }}).then(refresh);
         }}
       }};
 
@@ -691,7 +727,7 @@ function renderTabs(data) {{
       close.title = 'Close tab (Ctrl+W)';
       close.onclick = (e) => {{
         e.stopPropagation();
-        api('POST', '/api/tabs/close', {{ id: t.id }}).then(refresh);
+        playSfx('close'); api('POST', '/api/tabs/close', {{ id: t.id }}).then(refresh);
       }};
 
       el.append(close);
@@ -737,6 +773,7 @@ function renderTabs(data) {{
   }}
 
   const ramPill = document.getElementById('ramPill');
+  if (data.ui_sounds) uiSoundsCfg = data.ui_sounds;
   const ramMb = data.ram_mb || 0;
   ramPill.textContent = ramMb > 0 ? `⚡ ${{ramMb}} MB` : '⚡ GPU';
   ramPill.className = 'btn hud-pill' + (ramMb > 1800 ? ' ram-hot' : (ramMb > 1100 ? ' ram-warn' : ''));
@@ -846,7 +883,7 @@ window.__swarmFocusAddr = () => {{
   }}
 }};
 
-document.getElementById('newTabBtn').onclick = () => api('POST', '/api/tabs/new', {{}}).then(refresh);
+document.getElementById('newTabBtn').onclick = () => {{ playSfx('open'); api('POST', '/api/tabs/new', {{}}).then(refresh); }};
 document.getElementById('tabsRow').ondblclick = (e) => {{ if (e.target.id === 'tabsRow') api('POST', '/api/tabs/new', {{}}).then(refresh); }};
 document.getElementById('pipBtn').onclick = () => api('POST', '/api/tabs/nav', {{ action: 'pip' }});
 function twitchChannelFromUrl(u) {{
@@ -1389,6 +1426,7 @@ document.getElementById('cmdInput').addEventListener('keydown', (e) => {{
   else if (e.key === 'Enter' && cmdItems[cmdIdx]) {{ e.preventDefault(); const fn = cmdItems[cmdIdx].run; closeOverlays(); fn(); setTimeout(refresh, 120); }}
 }});
 
+document.addEventListener('click', (e) => {{ if (e.target && e.target.closest && e.target.closest('.nav-btn, .pill, .bm-item')) playSfx('click'); }}, true);
 document.addEventListener('keydown', (e) => {{
   if (e.key === 'Escape') closeOverlays();
 }});

@@ -21,10 +21,21 @@ pub fn ram_mb() -> u64 {
 pub fn start_ram_monitor() {
     std::thread::spawn(|| {
         std::thread::sleep(std::time::Duration::from_secs(4));
+        let mut ticks: u32 = 0;
         loop {
             let mb = sample_swarm_ram_mb();
             if mb > 0 {
                 RAM_MB.store(mb, Ordering::Relaxed);
+            }
+            ticks = ticks.wrapping_add(1);
+            // Gently reclaim cold pages every 60s if working set climbs above 520 MB
+            if ticks % 6 == 0 && mb >= 520 {
+                trim_swarm_working_sets();
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                let after = sample_swarm_ram_mb();
+                if after > 0 {
+                    RAM_MB.store(after, Ordering::Relaxed);
+                }
             }
             std::thread::sleep(std::time::Duration::from_secs(10));
         }

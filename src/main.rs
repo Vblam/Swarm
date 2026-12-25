@@ -1513,6 +1513,13 @@ wrap_display_handler! {
             win_host::set_fullscreen(entering, entering);
             win_host::focus_active_tab();
             if let Some(b) = browser {
+                if entering {
+                    if let Some(frame) = b.main_frame() {
+                        let js = CefString::from(privacy::FULLSCREEN_TOAST_SCRIPT);
+                        let u = CefString::from("swarm://fs_toast.js");
+                        frame.execute_java_script(Some(&js), Some(&u), 0);
+                    }
+                }
                 if let Some(host) = b.host() {
                     host.set_focus(1);
                 }

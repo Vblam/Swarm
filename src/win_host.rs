@@ -42,7 +42,7 @@ mod imp {
         SetWindowPos, SetWindowsHookExW, ShowWindow, CW_USEDEFAULT, GWL_STYLE, HHOOK,
         HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE,
         LR_LOADFROMFILE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-        SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOW, WH_KEYBOARD,
+        SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, WH_KEYBOARD,
         WM_DESTROY, WM_ERASEBKGND, WM_SETICON, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
         WS_VISIBLE,
     };
@@ -475,7 +475,54 @@ mod imp {
                 IS_FULLSCREEN.store(false, Ordering::SeqCst);
             }
         }
-        layout_children(parent);
+        // Opera-style smooth eased chrome slide animation when toggling fullscreen
+        let chrome = CHROME_HWND.load(Ordering::SeqCst);
+        let active = ACTIVE_TAB_HWND.load(Ordering::SeqCst);
+        let full_ch = current_chrome_height();
+        let hide_now = entering && hide_chrome;
+        if chrome != 0 && active != 0 && full_ch > 0 && (entering != was_fs) {
+            let (w, h) = client_size(parent);
+            let start_h = if hide_now { full_ch } else { 0 };
+            let end_h = if hide_now { 0 } else { full_ch };
+            std::thread::spawn(move || {
+                let steps = 9i32;
+                for i in 1..=steps {
+                    let t = (i as f32) / (steps as f32);
+                    // Ease-out cubic
+                    let ease = 1.0 - (1.0 - t).powi(3);
+                    let cur = ((start_h as f32) + ((end_h - start_h) as f32) * ease).round() as i32;
+                    unsafe {
+                        if cur <= 0 {
+                            ShowWindow(chrome as HWND, SW_HIDE);
+                        } else {
+                            ShowWindow(chrome as HWND, SW_SHOWNA);
+                            let _ = SetWindowPos(
+                                chrome as HWND,
+                                std::ptr::null_mut(),
+                                0,
+                                cur - full_ch,
+                                w,
+                                full_ch,
+                                SWP_NOZORDER | SWP_NOACTIVATE,
+                            );
+                        }
+                        let _ = SetWindowPos(
+                            active as HWND,
+                            std::ptr::null_mut(),
+                            0,
+                            cur.max(0),
+                            w,
+                            (h - cur.max(0)).max(1),
+                            SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(14));
+                }
+                layout_children(parent);
+            });
+        } else {
+            layout_children(parent);
+        }
     }
 
     pub fn toggle_fullscreen() {

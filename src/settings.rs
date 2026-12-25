@@ -33,6 +33,10 @@ impl Default for CustomTheme {
     }
 }
 
+fn default_ui_sounds_volume() -> u8 { 35 }
+fn default_ui_sounds_pack() -> String { "soft".to_string() }
+fn default_true() -> bool { true }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BrowserSettings {
@@ -60,6 +64,22 @@ pub struct BrowserSettings {
     pub yt_auto_q_migrated_off: bool,
     #[serde(default)]
     pub search_migrated_google: bool,
+    #[serde(default)]
+    pub ram_v26_migrated: bool,
+    #[serde(default)]
+    pub ui_sounds_enabled: bool,
+    #[serde(default = "default_ui_sounds_volume")]
+    pub ui_sounds_volume: u8,
+    #[serde(default = "default_ui_sounds_pack")]
+    pub ui_sounds_pack: String,
+    #[serde(default = "default_true")]
+    pub ui_sound_tab_open: bool,
+    #[serde(default = "default_true")]
+    pub ui_sound_tab_close: bool,
+    #[serde(default = "default_true")]
+    pub ui_sound_tab_switch: bool,
+    #[serde(default = "default_true")]
+    pub ui_sound_click: bool,
     pub search_engine: String,        // "duckduckgo", "google", "brave", "startpage"
     pub home_url: String,
     pub download_dir: String,
@@ -83,8 +103,8 @@ impl Default for BrowserSettings {
 
         Self {
             gpu_backend: "d3d11".to_string(),
-            renderer_process_limit: 3,
-            js_heap_limit_mb: 512,
+            renderer_process_limit: 2,
+            js_heap_limit_mb: 384,
             hardware_video_decode: true,
             tab_sleep_minutes: 5,
             enable_adblock: true,
@@ -120,6 +140,14 @@ impl Default for BrowserSettings {
                 "kick.com".to_string(),
                 "youtube.com".to_string(),
             ],
+            ram_v26_migrated: true,
+            ui_sounds_enabled: false,
+            ui_sounds_volume: 35,
+            ui_sounds_pack: "soft".to_string(),
+            ui_sound_tab_open: true,
+            ui_sound_tab_close: true,
+            ui_sound_tab_switch: true,
+            ui_sound_click: true,
             zoom_levels: HashMap::new(),
         }
     }
@@ -167,6 +195,12 @@ pub fn load_settings() -> BrowserSettings {
                 parsed.search_engine = "google".to_string();
                 parsed.youtube_auto_max_quality = false;
                 parsed.search_migrated_google = true;
+                changed = true;
+            }
+            if !parsed.ram_v26_migrated {
+                parsed.renderer_process_limit = 2;
+                parsed.js_heap_limit_mb = 384;
+                parsed.ram_v26_migrated = true;
                 changed = true;
             }
             if changed {

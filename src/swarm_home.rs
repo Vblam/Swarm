@@ -536,7 +536,31 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
         <div class="row"><div><strong>Twitch Channel Points Auto-Claim</strong></div><input type="checkbox" id="sClaim"></div>
         <div class="row"><div><strong>Cookie banner dismisser</strong></div><input type="checkbox" id="sCookie"></div>
         <div class="row"><div><strong>Strip tracking parameters</strong></div><input type="checkbox" id="sTrack"></div>
-        <div style="margin-top:14px"><button class="btn" id="saveSettingsBtn">Save settings</button></div>
+      </div>
+      <div class="card">
+        <h3>UI Sound Effects <span style="font-size:11px;font-weight:500;color:var(--muted);">(Off by default)</span></h3>
+        <div class="row"><div><strong>Enable UI sound effects</strong><small>Zero overhead when off — Web Audio synth</small></div><input type="checkbox" id="sSfxEn"></div>
+        <div class="row">
+          <div><strong>Volume</strong><small id="sSfxVolVal">35%</small></div>
+          <input type="range" id="sSfxVol" min="0" max="100" value="35" style="width:160px;">
+        </div>
+        <div class="row">
+          <div><strong>Sound pack</strong></div>
+          <select class="field" id="sSfxPack">
+            <option value="soft">Soft (Opera-style)</option>
+            <option value="mechanical">Mechanical Click</option>
+            <option value="glass">Glass Tap</option>
+            <option value="cyber">Cyber Synth</option>
+          </select>
+        </div>
+        <div class="row"><div><strong>New tab sound</strong></div><input type="checkbox" id="sSfxOpen"></div>
+        <div class="row"><div><strong>Close tab sound</strong></div><input type="checkbox" id="sSfxClose"></div>
+        <div class="row"><div><strong>Switch tab sound</strong></div><input type="checkbox" id="sSfxSwitch"></div>
+        <div class="row"><div><strong>Toolbar button clicks</strong></div><input type="checkbox" id="sSfxClick"></div>
+        <div style="display:flex;gap:8px;margin-top:14px;">
+          <button class="btn ghost" type="button" id="testSfxBtn">Test Sound</button>
+          <button class="btn" id="saveSettingsBtn">Save settings</button>
+        </div>
       </div>
     </section>
 
@@ -782,6 +806,15 @@ async function loadState() {{
     document.getElementById('sTrack').checked = !!s.strip_tracking_params;
     document.getElementById('sAutoUpd').checked = !!s.auto_check_updates;
     document.getElementById('sRepo').value = s.update_repo;
+    document.getElementById('sSfxEn').checked = !!s.ui_sounds_enabled;
+    const sVol = (s.ui_sounds_volume ?? 35);
+    document.getElementById('sSfxVol').value = sVol;
+    document.getElementById('sSfxVolVal').textContent = sVol + '%';
+    document.getElementById('sSfxPack').value = s.ui_sounds_pack || 'soft';
+    document.getElementById('sSfxOpen').checked = s.ui_sound_tab_open !== false;
+    document.getElementById('sSfxClose').checked = s.ui_sound_tab_close !== false;
+    document.getElementById('sSfxSwitch').checked = s.ui_sound_tab_switch !== false;
+    document.getElementById('sSfxClick').checked = s.ui_sound_click !== false;
     const ct = s.custom_theme || {{}};
     window.__swarmCt = Object.assign({{
       accent: '#9146ff', accent2: '#53fc18', bar: '#100d1d', bg: '#07060d', text: '#f3f4f6',
@@ -1021,6 +1054,33 @@ document.getElementById('ctResetBtn').onclick = async () => {{
   setTimeout(() => location.reload(), 250);
 }};
 
+
+document.getElementById('sSfxVol').addEventListener('input', (e) => {{
+  document.getElementById('sSfxVolVal').textContent = e.target.value + '%';
+}});
+document.getElementById('testSfxBtn').onclick = () => {{
+  try {{
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = window.__swarmPreviewCtx || (window.__swarmPreviewCtx = new Ctx());
+    if (ctx.state === 'suspended') ctx.resume();
+    const vol = Math.max(0.01, (Number(document.getElementById('sSfxVol').value) || 35) / 100) * 0.25;
+    const pack = document.getElementById('sSfxPack').value || 'soft';
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = pack === 'mechanical' ? 'square' : pack === 'cyber' ? 'sawtooth' : pack === 'glass' ? 'sine' : 'triangle';
+    const f0 = pack === 'glass' ? 980 : pack === 'cyber' ? 520 : pack === 'mechanical' ? 320 : 440;
+    const f1 = pack === 'glass' ? 1320 : pack === 'cyber' ? 880 : pack === 'mechanical' ? 190 : 620;
+    osc.frequency.setValueAtTime(f0, now);
+    osc.frequency.exponentialRampToValueAtTime(f1, now + 0.065);
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
+    osc.connect(gain); gain.connect(ctx.destination);
+    osc.start(now); osc.stop(now + 0.09);
+  }} catch (_) {{}}
+}};
+
 document.getElementById('saveSettingsBtn').onclick = async () => {{
   await api('POST', '/api/settings', {{
     theme: document.getElementById('sTheme').value,
@@ -1043,6 +1103,13 @@ document.getElementById('saveSettingsBtn').onclick = async () => {{
     strip_tracking_params: document.getElementById('sTrack').checked,
     auto_check_updates: document.getElementById('sAutoUpd').checked,
     update_repo: document.getElementById('sRepo').value.trim(),
+    ui_sounds_enabled: document.getElementById('sSfxEn').checked,
+    ui_sounds_volume: Number(document.getElementById('sSfxVol').value),
+    ui_sounds_pack: document.getElementById('sSfxPack').value,
+    ui_sound_tab_open: document.getElementById('sSfxOpen').checked,
+    ui_sound_tab_close: document.getElementById('sSfxClose').checked,
+    ui_sound_tab_switch: document.getElementById('sSfxSwitch').checked,
+    ui_sound_click: document.getElementById('sSfxClick').checked,
   }});
   toast('Settings saved');
   setTimeout(() => location.reload(), 300);

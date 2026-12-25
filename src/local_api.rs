@@ -604,6 +604,15 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                     "sleeping_count": st.tabs.iter().filter(|t| t.sleeping).count(),
                     "has_update": st.update_info.is_some(),
                     "update_version": st.update_info.as_ref().map(|u| u.version.clone()),
+                    "ui_sounds": {
+                        "enabled": st.settings.ui_sounds_enabled,
+                        "volume": st.settings.ui_sounds_volume,
+                        "pack": st.settings.ui_sounds_pack,
+                        "tab_open": st.settings.ui_sound_tab_open,
+                        "tab_close": st.settings.ui_sound_tab_close,
+                        "tab_switch": st.settings.ui_sound_tab_switch,
+                        "click": st.settings.ui_sound_click,
+                    },
                 });
                 send_response(&mut stream, "200 OK", &payload.to_string());
                 return;
@@ -1134,6 +1143,27 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 }
                 if let Some(v) = json_body.get("update_repo").and_then(|x| x.as_str()) {
                     st.settings.update_repo = v.trim().to_string();
+                }
+                if let Some(v) = json_body.get("ui_sounds_enabled").and_then(|x| x.as_bool()) {
+                    st.settings.ui_sounds_enabled = v;
+                }
+                if let Some(v) = json_body.get("ui_sounds_volume").and_then(|x| x.as_u64()) {
+                    st.settings.ui_sounds_volume = (v as u8).min(100);
+                }
+                if let Some(v) = json_body.get("ui_sounds_pack").and_then(|x| x.as_str()) {
+                    st.settings.ui_sounds_pack = v.trim().to_string();
+                }
+                if let Some(v) = json_body.get("ui_sound_tab_open").and_then(|x| x.as_bool()) {
+                    st.settings.ui_sound_tab_open = v;
+                }
+                if let Some(v) = json_body.get("ui_sound_tab_close").and_then(|x| x.as_bool()) {
+                    st.settings.ui_sound_tab_close = v;
+                }
+                if let Some(v) = json_body.get("ui_sound_tab_switch").and_then(|x| x.as_bool()) {
+                    st.settings.ui_sound_tab_switch = v;
+                }
+                if let Some(v) = json_body.get("ui_sound_click").and_then(|x| x.as_bool()) {
+                    st.settings.ui_sound_click = v;
                 }
                 if let Some(ct) = json_body.get("custom_theme") {
                     if let Some(v) = ct.get("accent").and_then(|x| x.as_str()) {

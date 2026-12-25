@@ -685,12 +685,17 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
     window.Worker = patchWorker;
   }
 
-  // Keep Twitch chat DOM bounded so long sessions don't gradually leak hundreds of MB in 7TV/badge nodes
+  // Keep Twitch chat DOM & HLS PerformanceResourceTiming buffer bounded so RAM stays flat over hours
   setInterval(() => {
+    try {
+      if (performance && typeof performance.clearResourceTimings === 'function') {
+        performance.clearResourceTimings();
+      }
+    } catch (_) {}
     if (document.hidden) return;
     const scroller = document.querySelector('.chat-scrollable-area__message-container, [data-test-selector="chat-scrollable-area__message-container"]');
     if (!scroller) return;
-    const excess = scroller.children.length - 160;
+    const excess = scroller.children.length - 110;
     if (excess > 0) {
       for (let i = 0; i < excess; i++) {
         if (scroller.firstElementChild) scroller.firstElementChild.remove();
@@ -1438,4 +1443,25 @@ pub const CYCLE_SPEED_SCRIPT: &str = r#"(() => {
   el.style.opacity = '1';
   clearTimeout(el.__t);
   el.__t = setTimeout(() => { el.style.opacity = '0'; }, 1000);
+})();"#;
+
+pub const FULLSCREEN_TOAST_SCRIPT: &str = r#"(() => {
+  const prev = document.getElementById('__swarm_fs_toast');
+  if (prev) prev.remove();
+  const el = document.createElement('div');
+  el.id = '__swarm_fs_toast';
+  el.style.cssText = 'position:fixed;top:18px;left:50%;transform:translate(-50%,-22px) scale(0.96);opacity:0;z-index:2147483647;display:flex;align-items:center;gap:8px;padding:9px 18px;border-radius:999px;background:rgba(12,15,24,0.86);backdrop-filter:blur(14px);color:#f8fafc;border:1px solid rgba(145,70,255,0.45);box-shadow:0 14px 36px rgba(0,0,0,0.55);font:600 12.5px "Segoe UI",system-ui,sans-serif;pointer-events:none;transition:transform 260ms cubic-bezier(0.22,1,0.36,1),opacity 260ms cubic-bezier(0.22,1,0.36,1);';
+  el.innerHTML = '<span>Press</span><kbd style="padding:2px 7px;border-radius:6px;background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.22);font:700 11px monospace;color:#fff;">Esc</kbd><span>or</span><kbd style="padding:2px 7px;border-radius:6px;background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.22);font:700 11px monospace;color:#fff;">F11</kbd><span>to exit full screen</span>';
+  (document.body || document.documentElement).appendChild(el);
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      el.style.transform = 'translate(-50%,0) scale(1)';
+      el.style.opacity = '1';
+    });
+  });
+  setTimeout(() => {
+    el.style.transform = 'translate(-50%,-18px) scale(0.96)';
+    el.style.opacity = '0';
+    setTimeout(() => { try { el.remove(); } catch (_) {} }, 300);
+  }, 2100);
 })();"#;
