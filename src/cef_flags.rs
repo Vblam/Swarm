@@ -20,6 +20,12 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     cmd.append_switch(Some(&CefString::from("enable-oop-rasterization")));
     cmd.append_switch(Some(&CefString::from("enable-zero-copy")));
     cmd.append_switch(Some(&CefString::from("enable-accelerated-2d-canvas")));
+    cmd.append_switch(Some(&CefString::from("enable-gpu-memory-buffer-compositor-resources")));
+    cmd.append_switch(Some(&CefString::from("enable-webgl")));
+    cmd.append_switch(Some(&CefString::from("enable-unsafe-es3-apis")));
+    cmd.append_switch(Some(&CefString::from("enable-unsafe-webgpu")));
+    cmd.append_switch(Some(&CefString::from("force_high_performance_gpu")));
+    cmd.append_switch_with_value(Some(&CefString::from("autoplay-policy")), Some(&CefString::from("no-user-gesture-required")));
     cmd.append_switch(Some(&CefString::from("enable-smooth-scrolling")));
     cmd.append_switch_with_value(Some(&CefString::from("use-angle")), Some(&CefString::from(angle)));
 
@@ -28,13 +34,13 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
         cmd.append_switch_with_value(
             Some(&CefString::from("enable-features")),
             Some(&CefString::from(
-                "D3D11VideoDecoder,PlatformHEVCDecoderSupport,DirectCompositionVideoOverlays,CanvasOopRasterization,HighEfficiencyModeAvailable,CalculateNativeWinOcclusion",
+                "D3D11VideoDecoder,PlatformHEVCDecoderSupport,DirectCompositionVideoOverlays,DirectCompositionLetterboxVideoOptimization,CanvasOopRasterization,AcceleratedSmallCanvases,WebGPU,WebAssemblyTiering,WebAssemblyLazyCompilation,ScrollPredictor,UseHighPriorityProcessForGpu,HighEfficiencyModeAvailable,CalculateNativeWinOcclusion",
             )),
         );
     } else {
         cmd.append_switch_with_value(
             Some(&CefString::from("enable-features")),
-            Some(&CefString::from("HighEfficiencyModeAvailable,CalculateNativeWinOcclusion")),
+            Some(&CefString::from("AcceleratedSmallCanvases,WebGPU,WebAssemblyTiering,WebAssemblyLazyCompilation,ScrollPredictor,UseHighPriorityProcessForGpu,HighEfficiencyModeAvailable,CalculateNativeWinOcclusion")),
         );
     }
 
@@ -51,7 +57,7 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     cmd.append_switch_with_value(
         Some(&CefString::from("js-flags")),
         Some(&CefString::from(
-            format!("--max-old-space-size={js_heap} --max-semi-space-size=8").as_str(),
+            format!("--max-old-space-size={js_heap} --max-semi-space-size=16 --turbo-inline-js-wasm-calls").as_str(),
         )),
     );
 
@@ -84,7 +90,7 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     cmd.append_switch_with_value(
         Some(&CefString::from("disable-features")),
         Some(&CefString::from(
-            "BackForwardCache,OptimizationGuideOnDeviceModel,OptimizationTargetPrediction,SegmentationPlatform,HistoryEmbeddings,Translate,OptimizationGuideModelDownloading,OptimizationHints,MediaRouter,AutofillServerCommunication,InterestFeedContentSuggestions,PrivacySandboxSettings4,Spellcheck,LiveCaption,GlobalMediaControls,LensOverlay,TabSearch,ReadingList,ChromeWhatsNewUI,FedCm",
+            "BackForwardCache,OptimizationGuideOnDeviceModel,OptimizationTargetPrediction,SegmentationPlatform,HistoryEmbeddings,Translate,OptimizationGuideModelDownloading,OptimizationHints,MediaRouter,AutofillServerCommunication,InterestFeedContentSuggestions,PrivacySandboxSettings4,Spellcheck,LiveCaption,GlobalMediaControls,LensOverlay,TabSearch,ReadingList,ChromeWhatsNewUI,FedCm,InterestFeedV2,AutofillPayments,CommerceHint",
         )),
     );
 
