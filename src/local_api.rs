@@ -7,8 +7,8 @@ use crate::newtab_tiles::{add_tile, load_tiles, remove_tile, QuickTile};
 use crate::settings::{resolve_input_to_url, save_settings, BrowserSettings};
 use crate::swarm_home;
 use crate::updater::{
-    check_github_release, download_installer, launch_installer_and_replace, UpdateInfo,
-    CURRENT_VERSION,
+    apply_fast_binary_update, check_github_release, download_with_progress, get_progress,
+    launch_installer_and_replace, set_progress, UpdateInfo, CURRENT_VERSION,
 };
 use crate::win_host;
 use serde::{Deserialize, Serialize};
@@ -1317,44 +1317,71 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
             send_response(&mut stream, "500 Internal Server Error", r#"{"error":"failed"}"#);
         }
 
+        ("GET", "/api/update/progress") => {
+            let prog = get_progress();
+            let json = serde_json::to_string(&prog).unwrap_or_else(|_| "{}".to_string());
+            send_response(&mut stream, "200 OK", &json);
+        }
+
         ("POST", "/api/update/install") => {
             let info_opt = state.lock().ok().and_then(|s| s.update_info.clone());
             let Some(info) = info_opt else {
                 send_response(&mut stream, "400 Bad Request", r#"{"error":"No update available. Click Check now first."}"#);
                 return;
             };
-            if let Ok(mut st) = state.lock() {
-                st.update_status = format!("Downloading v{}...", info.version);
+            let cur_stage = get_progress().stage;
+            if cur_stage == "downloading" || cur_stage == "applying" || cur_stage == "restarting" {
+                send_response(&mut stream, "200 OK", r#"{"ok":true,"already_running":true}"#);
+                return;
             }
-            match download_installer(&info.download_url) {
-                Ok(path) => match launch_installer_and_replace(&path) {
-                    Ok(()) => {
-                        send_response(
-                            &mut stream,
-                            "200 OK",
-                            &format!(r#"{{"ok":true,"status":"Installing v{} — Swarm will restart shortly."}}"#, info.version),
-                        );
-                        thread::spawn(|| {
-                            thread::sleep(std::time::Duration::from_millis(600));
-                            std::process::exit(0);
-                        });
+            let use_fast = info.fast_download_url.is_some();
+            let mode = if use_fast { "fast" } else { "installer" };
+            let url = info.fast_download_url.clone().unwrap_or_else(|| info.download_url.clone());
+            let ver = info.version.clone();
+            if let Ok(mut st) = state.lock() {
+                st.update_status = format!("Downloading v{ver}...");
+            }
+            set_progress("downloading", 0, 0, 0, mode, &format!("Starting download for v{ver}..."));
+            send_response(
+                &mut stream,
+                "200 OK",
+                &serde_json::json!({ "ok": true, "mode": mode, "version": ver }).to_string(),
+            );
+            let st_clone = state.clone();
+            thread::spawn(move || {
+                let fname = if use_fast { "Swarm-FastUpdate.exe" } else { "Swarm-Update.exe" };
+                match download_with_progress(&url, fname, mode, &ver) {
+                    Ok(path) => {
+                        let apply_res = if use_fast {
+                            apply_fast_binary_update(&path)
+                        } else {
+                            launch_installer_and_replace(&path)
+                        };
+                        match apply_res {
+                            Ok(()) => {
+                                set_progress("restarting", 100, 100, 0, mode, &format!("Restarting into Swarm v{ver}..."));
+                                if let Ok(mut st) = st_clone.lock() {
+                                    st.update_status = format!("Restarting into v{ver}...");
+                                }
+                                thread::sleep(std::time::Duration::from_millis(650));
+                                std::process::exit(0);
+                            }
+                            Err(e) => {
+                                set_progress("error", 0, 0, 0, mode, &e);
+                                if let Ok(mut st) = st_clone.lock() {
+                                    st.update_status = e;
+                                }
+                            }
+                        }
                     }
                     Err(e) => {
-                        send_response(
-                            &mut stream,
-                            "500 Internal Server Error",
-                            &serde_json::json!({ "error": e }).to_string(),
-                        );
+                        set_progress("error", 0, 0, 0, mode, &e);
+                        if let Ok(mut st) = st_clone.lock() {
+                            st.update_status = e;
+                        }
                     }
-                },
-                Err(e) => {
-                    send_response(
-                        &mut stream,
-                        "500 Internal Server Error",
-                        &serde_json::json!({ "error": e }).to_string(),
-                    );
                 }
-            }
+            });
         }
 
         _ => {

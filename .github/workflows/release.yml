@@ -220,6 +220,7 @@ jobs:
           & $iscc "/DMyAppVersion=$ver" "installer\swarm.iss"
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
           if (-not (Test-Path "dist\Swarm-Setup-$ver.exe")) { throw "FATAL: dist\Swarm-Setup-$ver.exe missing!" }
+          Copy-Item "target\release\swarm.exe" -Destination "dist\swarm-bin-$ver.exe" -Force
 
       - name: Publish GitHub Release
         if: steps.check.outputs.exists == 'false'
@@ -227,5 +228,7 @@ jobs:
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: Swarm ${{ steps.meta.outputs.version }} (CEF)
-          files: dist/Swarm-Setup-${{ steps.meta.outputs.version }}.exe
+          files: |
+            dist/Swarm-Setup-${{ steps.meta.outputs.version }}.exe
+            dist/swarm-bin-${{ steps.meta.outputs.version }}.exe
           generate_release_notes: true

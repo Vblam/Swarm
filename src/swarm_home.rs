@@ -566,19 +566,50 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
 
     <section class="panel" id="tab-updates">
       <div class="card">
-        <h3>Swarm Auto-Updater</h3>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+          <div>
+            <h3 style="margin-bottom:4px;">Swarm Auto-Updater</h3>
+            <div style="font-size:12px;color:var(--muted);" id="updStatusText">Checking...</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="padding:4px 10px;border-radius:999px;background:rgba(255,255,255,0.06);border:1px solid var(--border);font-size:12px;font-weight:700;" id="updCurVer">v0.9.27</span>
+            <span style="font-size:12px;color:var(--muted);display:none;" id="updArrow">→</span>
+            <span style="padding:4px 10px;border-radius:999px;background:rgba(145,70,255,0.18);border:1px solid rgba(145,70,255,0.5);color:#d8b4fe;font-size:12px;font-weight:700;display:none;" id="updNewVer"></span>
+            <span style="padding:4px 10px;border-radius:999px;background:rgba(83,252,24,0.12);border:1px solid rgba(83,252,24,0.35);color:#86efac;font-size:11px;font-weight:700;display:none;" id="updFastBadge">⚡ Fast in-place update</span>
+          </div>
+        </div>
+
+        <div id="updProgWrap" style="display:none;margin:12px 0 16px;padding:12px 14px;border-radius:12px;background:rgba(0,0,0,0.32);border:1px solid var(--border);">
+          <div style="display:flex;align-items:center;justify-content:space-between;font-size:12.5px;margin-bottom:8px;">
+            <strong id="updProgStage">Downloading...</strong>
+            <span style="font-family:Consolas,monospace;color:#c4b5fd;font-weight:700;" id="updProgPct">0%</span>
+          </div>
+          <div style="width:100%;height:9px;border-radius:999px;background:rgba(255,255,255,0.08);overflow:hidden;">
+            <div id="updProgBar" style="width:0%;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width 140ms ease;"></div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--muted);margin-top:7px;">
+            <span id="updProgBytes">0.0 MB</span>
+            <span id="updProgSpeed"></span>
+          </div>
+        </div>
+
+        <div id="updNotesWrap" style="display:none;margin:0 0 14px;padding:11px 13px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--border);font-size:12px;line-height:1.5;color:#cbd5e1;white-space:pre-wrap;max-height:160px;overflow-y:auto;"></div>
+
+        <div class="inline" style="margin-bottom:14px;">
+          <button class="btn" id="installUpdBtn" style="display:none">Update &amp; Restart</button>
+          <button class="btn ghost" id="checkUpdBtn">Check now</button>
+        </div>
+
         <div class="row">
-          <div><strong>Auto-check for updates</strong><small id="updStatusText">Checking...</small></div>
+          <div><strong>Auto-check for updates</strong><small>Checks GitHub Releases silently on startup</small></div>
           <input type="checkbox" id="sAutoUpd">
         </div>
         <div class="row">
-          <div><strong>GitHub Releases repo</strong><small>owner/repo hosting Swarm-Setup-*.exe</small></div>
-          <input class="field" id="sRepo" style="width:220px">
-        </div>
-        <div class="inline">
-          <button class="btn ghost" id="checkUpdBtn">Check now</button>
-          <button class="btn" id="installUpdBtn" style="display:none">Install update</button>
-          <button class="btn ghost" id="saveUpdRepoBtn">Save repo</button>
+          <div><strong>GitHub Releases repo</strong><small>owner/repo hosting Swarm releases</small></div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input class="field" id="sRepo" style="width:200px">
+            <button class="btn ghost" id="saveUpdRepoBtn">Save</button>
+          </div>
         </div>
       </div>
     </section>
@@ -751,12 +782,37 @@ function renderShields(enabled) {{
 }}
 
 function renderUpdate(info, status) {{
-  document.getElementById('updStatusText').textContent = status || '';
-  const has = !!(info && info.version);
-  document.getElementById('installUpdBtn').style.display = has ? 'inline-block' : 'none';
-  document.getElementById('updateBanner').style.display = has ? 'flex' : 'none';
-  if (has) {{
+  const curEl = document.getElementById('updCurVer');
+  if (curEl && state && state.version) curEl.textContent = 'v' + state.version;
+  document.getElementById('updStatusText').textContent = status || 'Idle';
+  const banner = document.getElementById('updateBanner');
+  const instBtn = document.getElementById('installUpdBtn');
+  const newVer = document.getElementById('updNewVer');
+  const arrow = document.getElementById('updArrow');
+  const fastBadge = document.getElementById('updFastBadge');
+  const notesWrap = document.getElementById('updNotesWrap');
+  if (info && info.version) {{
+    banner.style.display = 'flex';
     document.getElementById('updateBannerText').textContent = `Swarm v${{info.version}} is available!`;
+    instBtn.style.display = 'inline-block';
+    if (newVer) {{ newVer.textContent = 'v' + info.version; newVer.style.display = 'inline-block'; }}
+    if (arrow) arrow.style.display = 'inline-block';
+    if (fastBadge) fastBadge.style.display = info.fast_download_url ? 'inline-block' : 'none';
+    if (notesWrap) {{
+      if (info.release_notes && info.release_notes.trim()) {{
+        notesWrap.textContent = info.release_notes.trim();
+        notesWrap.style.display = 'block';
+      }} else {{
+        notesWrap.style.display = 'none';
+      }}
+    }}
+  }} else {{
+    banner.style.display = 'none';
+    instBtn.style.display = 'none';
+    if (newVer) newVer.style.display = 'none';
+    if (arrow) arrow.style.display = 'none';
+    if (fastBadge) fastBadge.style.display = 'none';
+    if (notesWrap) notesWrap.style.display = 'none';
   }}
 }}
 
@@ -1130,16 +1186,57 @@ document.getElementById('checkUpdBtn').onclick = async () => {{
   toast(r.status || 'Checked');
 }};
 
+let updPollTimer = null;
+function fmtMb(b) {{ return (Math.max(0, b || 0) / (1024 * 1024)).toFixed(1) + ' MB'; }}
+function startUpdatePoll() {{
+  const wrap = document.getElementById('updProgWrap');
+  if (wrap) wrap.style.display = 'block';
+  if (updPollTimer) clearInterval(updPollTimer);
+  updPollTimer = setInterval(async () => {{
+    try {{
+      const p = await api('GET', '/api/update/progress');
+      const bar = document.getElementById('updProgBar');
+      const pctEl = document.getElementById('updProgPct');
+      const stEl = document.getElementById('updProgStage');
+      const byEl = document.getElementById('updProgBytes');
+      const spEl = document.getElementById('updProgSpeed');
+      const pct = Math.max(0, Math.min(100, p.percent || 0));
+      if (bar) bar.style.width = pct + '%';
+      if (pctEl) pctEl.textContent = pct + '%';
+      if (stEl) stEl.textContent = p.message || p.stage || 'Updating...';
+      document.getElementById('updStatusText').textContent = p.message || p.stage || 'Updating...';
+      if (byEl) {{
+        byEl.textContent = p.total_bytes > 0
+          ? `${{fmtMb(p.downloaded_bytes)}} / ${{fmtMb(p.total_bytes)}}`
+          : fmtMb(p.downloaded_bytes);
+      }}
+      if (spEl) {{
+        spEl.textContent = p.speed_bps > 0 ? `${{(p.speed_bps / (1024 * 1024)).toFixed(1)}} MB/s` : '';
+      }}
+      if (p.stage === 'restarting') {{
+        clearInterval(updPollTimer);
+        updPollTimer = null;
+        toast(p.message || 'Restarting Swarm...');
+      }} else if (p.stage === 'error') {{
+        clearInterval(updPollTimer);
+        updPollTimer = null;
+        toast(p.message || 'Update failed');
+      }}
+    }} catch (_) {{}}
+  }}, 150);
+}}
+
 async function runInstall() {{
-  toast('Downloading update...');
-  document.getElementById('updStatusText').textContent = 'Downloading installer...';
+  const updNav = document.querySelector('#nav button[data-tab="updates"]');
+  if (updNav) updNav.click();
+  const wrap = document.getElementById('updProgWrap');
+  if (wrap) wrap.style.display = 'block';
+  document.getElementById('updProgStage').textContent = 'Starting update...';
   const r = await api('POST', '/api/update/install', {{}});
   if (r.ok) {{
-    toast(r.status || 'Installing update...');
-    document.getElementById('updStatusText').textContent = r.status || 'Installing...';
+    startUpdatePoll();
   }} else {{
     toast(r.error || 'Update failed');
-    document.getElementById('updStatusText').textContent = r.error || 'Update failed';
   }}
 }}
 document.getElementById('installUpdBtn').onclick = runInstall;
