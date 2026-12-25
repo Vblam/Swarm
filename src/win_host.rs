@@ -76,15 +76,13 @@ mod imp {
     }
 
     const GWL_EXSTYLE_I32: i32 = -20;
+    const WS_MAXIMIZE_I32: i32 = 0x0100_0000;
     const WS_CAPTION_I32: i32 = 0x00C0_0000;
     const WS_THICKFRAME_I32: i32 = 0x0004_0000;
     const WS_EX_DLGMODALFRAME_I32: i32 = 0x0000_0001;
     const WS_EX_WINDOWEDGE_I32: i32 = 0x0000_0100;
     const WS_EX_CLIENTEDGE_I32: i32 = 0x0000_0200;
     const WS_EX_STATICEDGE_I32: i32 = 0x0002_0000;
-    const WM_SYSCOMMAND_U32: u32 = 0x0112;
-    const SC_RESTORE_USIZE: usize = 0xF120;
-    const SC_MAXIMIZE_USIZE: usize = 0xF030;
     const SWP_HIDEWINDOW_U32: u32 = 0x0080;
     static IN_FS_TRANSITION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -499,7 +497,7 @@ mod imp {
     static HIDE_CHROME_FS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     static SAVED_WINDOW_INFO: std::sync::Mutex<Option<SavedWindowInfo>> = std::sync::Mutex::new(None);
 
-    // 1-to-1 port of Chromium / Microsoft Edge's ui/views/win/fullscreen_handler.cc (SetFullscreenImpl)
+    // Single-pass borderless fullscreen (Chromium/Edge style & ex_style masks without SC_RESTORE shrink bounce)
     pub fn set_fullscreen(entering: bool, hide_chrome: bool) {
         let parent = PARENT_HWND.load(Ordering::SeqCst);
         if parent == 0 {
@@ -515,14 +513,14 @@ mod imp {
         IN_FS_TRANSITION.store(true, Ordering::SeqCst);
 
         unsafe {
+            let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut mi: MONITORINFO = std::mem::zeroed();
+            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            let has_mon = GetMonitorInfoW(mon, &mut mi) != 0;
+
             if entering {
                 let saved = if !was_fs {
                     let maximized = IsZoomed(hwnd) != 0;
-                    // Chromium/Edge forces maximized windows into restored state first so Windows DWM
-                    // immediately hides the taskbar and promotes borderless fullscreen cleanly.
-                    if maximized {
-                        SendMessageW(hwnd, WM_SYSCOMMAND_U32, SC_RESTORE_USIZE, 0);
-                    }
                     let style = GetWindowLongW(hwnd, GWL_STYLE);
                     let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE_I32);
                     let mut window_rect = RECT { left: 80, top: 60, right: 1420, bottom: 900 };
@@ -546,11 +544,11 @@ mod imp {
                     })
                 };
 
-                // Exact Chromium/Edge style & ex_style masks
+                // Clear caption, thickframe, maximize flag, and extended frame edges in one pass (zero shrink bounce)
                 SetWindowLongW(
                     hwnd,
                     GWL_STYLE,
-                    saved.style & !(WS_CAPTION_I32 | WS_THICKFRAME_I32),
+                    saved.style & !(WS_CAPTION_I32 | WS_THICKFRAME_I32 | WS_MAXIMIZE_I32),
                 );
                 SetWindowLongW(
                     hwnd,
@@ -562,10 +560,7 @@ mod imp {
                             | WS_EX_STATICEDGE_I32),
                 );
 
-                let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-                let mut mi: MONITORINFO = std::mem::zeroed();
-                mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-                if GetMonitorInfoW(mon, &mut mi) != 0 {
+                if has_mon {
                     let mr = mi.rcMonitor;
                     SetWindowPos(
                         hwnd,
@@ -589,18 +584,28 @@ mod imp {
                 SetWindowLongW(hwnd, GWL_STYLE, saved.style);
                 SetWindowLongW(hwnd, GWL_EXSTYLE_I32, saved.ex_style);
 
-                let rc = saved.window_rect;
-                SetWindowPos(
-                    hwnd,
-                    std::ptr::null_mut(),
-                    rc.left,
-                    rc.top,
-                    (rc.right - rc.left).max(400),
-                    (rc.bottom - rc.top).max(300),
-                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                );
-                if saved.maximized {
-                    SendMessageW(hwnd, WM_SYSCOMMAND_U32, SC_MAXIMIZE_USIZE, 0);
+                if saved.maximized && has_mon {
+                    let wr = mi.rcWork;
+                    SetWindowPos(
+                        hwnd,
+                        std::ptr::null_mut(),
+                        wr.left,
+                        wr.top,
+                        wr.right - wr.left,
+                        wr.bottom - wr.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                    );
+                } else {
+                    let rc = saved.window_rect;
+                    SetWindowPos(
+                        hwnd,
+                        std::ptr::null_mut(),
+                        rc.left,
+                        rc.top,
+                        (rc.right - rc.left).max(400),
+                        (rc.bottom - rc.top).max(300),
+                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                    );
                 }
                 IS_FULLSCREEN.store(false, Ordering::SeqCst);
             }

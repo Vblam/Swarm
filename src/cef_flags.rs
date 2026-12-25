@@ -22,14 +22,13 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     cmd.append_switch(Some(&CefString::from("enable-accelerated-2d-canvas")));
     cmd.append_switch(Some(&CefString::from("enable-smooth-scrolling")));
     cmd.append_switch_with_value(Some(&CefString::from("use-angle")), Some(&CefString::from(angle)));
-    cmd.append_switch(Some(&CefString::from("disable-direct-composition-video-overlays")));
 
     if settings.hardware_video_decode {
         cmd.append_switch(Some(&CefString::from("enable-accelerated-video-decode")));
         cmd.append_switch_with_value(
             Some(&CefString::from("enable-features")),
             Some(&CefString::from(
-                "D3D11VideoDecoder,PlatformHEVCDecoderSupport,CanvasOopRasterization,ScrollPredictor,HighEfficiencyModeAvailable,CalculateNativeWinOcclusion",
+                "D3D11VideoDecoder,PlatformHEVCDecoderSupport,DirectCompositionVideoOverlays,CanvasOopRasterization,ScrollPredictor,HighEfficiencyModeAvailable,CalculateNativeWinOcclusion",
             )),
         );
     } else {
@@ -87,7 +86,7 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     cmd.append_switch_with_value(
         Some(&CefString::from("disable-features")),
         Some(&CefString::from(
-            "DirectCompositionVideoOverlays,SpareRendererForSitePerProcess,BackForwardCache,AudioServiceOutOfProcess,Prerender2,PreloadingHeuristics,OptimizationGuideOnDeviceModel,OptimizationTargetPrediction,SegmentationPlatform,HistoryEmbeddings,Translate,OptimizationGuideModelDownloading,OptimizationHints,MediaRouter,AutofillServerCommunication,InterestFeedContentSuggestions,PrivacySandboxSettings4,Spellcheck,LiveCaption,GlobalMediaControls,LensOverlay,TabSearch,ReadingList,ChromeWhatsNewUI,FedCm,InterestFeedV2,AutofillPayments,CommerceHint",
+            "SpareRendererForSitePerProcess,BackForwardCache,AudioServiceOutOfProcess,Prerender2,PreloadingHeuristics,OptimizationGuideOnDeviceModel,OptimizationTargetPrediction,SegmentationPlatform,HistoryEmbeddings,Translate,OptimizationGuideModelDownloading,OptimizationHints,MediaRouter,AutofillServerCommunication,InterestFeedContentSuggestions,PrivacySandboxSettings4,Spellcheck,LiveCaption,GlobalMediaControls,LensOverlay,TabSearch,ReadingList,ChromeWhatsNewUI,FedCm,InterestFeedV2,AutofillPayments,CommerceHint",
         )),
     );
 
