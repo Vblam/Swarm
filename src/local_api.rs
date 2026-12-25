@@ -129,6 +129,8 @@ pub enum UiCommand {
     ToggleCalc,
     ToggleScratchpad,
     CopyCleanUrl,
+    ToggleMuteMedia,
+    CycleSpeed,
     ToggleFullscreen,
     ExitFullscreen,
     OpenHistory,

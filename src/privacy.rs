@@ -1400,3 +1400,42 @@ pub const SHIFT_SCROLL_VOLUME_SCRIPT: &str = r#"(() => {
     showHud(Math.round(next * 100));
   }, { passive: false, capture: true });
 })();"#;
+
+pub const TOGGLE_MUTE_MEDIA_SCRIPT: &str = r#"(() => {
+  const els = Array.from(document.querySelectorAll('video, audio'));
+  if (!els.length) return;
+  const anyUnmuted = els.some(m => !m.muted);
+  els.forEach(m => { m.muted = anyUnmuted; });
+  let el = document.getElementById('__swarm_vol_hud');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = '__swarm_vol_hud';
+    el.style.cssText = 'position:fixed;top:24px;left:50%;transform:translateX(-50%);z-index:2147483647;background:rgba(12,15,24,0.88);backdrop-filter:blur(8px);color:#f8fafc;border:1px solid rgba(145,70,255,0.55);border-radius:999px;padding:6px 14px;font:700 12.5px "Segoe UI",system-ui,sans-serif;pointer-events:none;transition:opacity 160ms ease;';
+    (document.body || document.documentElement).appendChild(el);
+  }
+  el.textContent = anyUnmuted ? 'Muted (Alt+M)' : 'Unmuted (Alt+M)';
+  el.style.opacity = '1';
+  clearTimeout(el.__t);
+  el.__t = setTimeout(() => { el.style.opacity = '0'; }, 1000);
+})();"#;
+
+pub const CYCLE_SPEED_SCRIPT: &str = r#"(() => {
+  const els = Array.from(document.querySelectorAll('video, audio'));
+  if (!els.length) return;
+  const SPEEDS = [1, 1.25, 1.5, 2];
+  const cur = els[0].playbackRate || 1;
+  const idx = SPEEDS.findIndex(s => Math.abs(s - cur) < 0.05);
+  const next = SPEEDS[(idx + 1) % SPEEDS.length];
+  els.forEach(m => { try { m.playbackRate = next; } catch (_) {} });
+  let el = document.getElementById('__swarm_vol_hud');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = '__swarm_vol_hud';
+    el.style.cssText = 'position:fixed;top:24px;left:50%;transform:translateX(-50%);z-index:2147483647;background:rgba(12,15,24,0.88);backdrop-filter:blur(8px);color:#f8fafc;border:1px solid rgba(83,252,24,0.45);border-radius:999px;padding:6px 14px;font:700 12.5px "Segoe UI",system-ui,sans-serif;pointer-events:none;transition:opacity 160ms ease;';
+    (document.body || document.documentElement).appendChild(el);
+  }
+  el.textContent = 'Speed ' + next + 'x (Alt+S)';
+  el.style.opacity = '1';
+  clearTimeout(el.__t);
+  el.__t = setTimeout(() => { el.style.opacity = '0'; }, 1000);
+})();"#;

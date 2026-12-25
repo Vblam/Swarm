@@ -146,6 +146,8 @@ mod imp {
                     0x50 => Some(UiCommand::TogglePiP),       // Alt+P
                     0x43 => Some(UiCommand::ToggleCalc),      // Alt+C
                     0x4E => Some(UiCommand::ToggleScratchpad), // Alt+N
+                    0x4D => Some(UiCommand::ToggleMuteMedia),  // Alt+M
+                    0x53 => Some(UiCommand::CycleSpeed),       // Alt+S
                     _ => None,
                 }
             } else if !ctrl && !alt && vk == VK_F5 {

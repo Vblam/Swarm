@@ -768,12 +768,30 @@ wrap_task! {
                         if let Some(frame) = b.main_frame() {
                             let raw = CefString::from(&frame.url()).to_string();
                             let clean = privacy::strip_tracking_url(&raw);
-                            let clean_json = serde_json::to_string(&clean).unwrap_or_else(|_| """".to_string());
+                            let clean_json = serde_json::to_string(&clean).unwrap_or_else(|_| "\"\"".to_string());
                             let code = format!(
-                                "(() => {{ const u = {clean_json}; try {{ navigator.clipboard.writeText(u); }} catch (_) {{}} let el = document.getElementById('__swarm_clean_toast'); if (!el) {{ el = document.createElement('div'); el.id = '__swarm_clean_toast'; el.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:2147483647;background:rgba(15,18,26,0.94);color:#53fc18;border:1px solid rgba(145,70,255,0.5);border-radius:10px;padding:7px 14px;font:600 12px "Segoe UI",system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.45);pointer-events:none;'; (document.body || document.documentElement).appendChild(el); }} el.textContent = 'Copied clean URL'; el.style.opacity = '1'; clearTimeout(el.__t); el.__t = setTimeout(() => {{ el.style.opacity = '0'; }}, 1700); }})();"
+                                r#"(() => {{ const u = {clean_json}; try {{ navigator.clipboard.writeText(u); }} catch (_) {{}} let el = document.getElementById('__swarm_clean_toast'); if (!el) {{ el = document.createElement('div'); el.id = '__swarm_clean_toast'; el.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:2147483647;background:rgba(15,18,26,0.94);color:#53fc18;border:1px solid rgba(145,70,255,0.5);border-radius:10px;padding:7px 14px;font:600 12px "Segoe UI",system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.45);pointer-events:none;'; (document.body || document.documentElement).appendChild(el); }} el.textContent = 'Copied clean URL'; el.style.opacity = '1'; clearTimeout(el.__t); el.__t = setTimeout(() => {{ el.style.opacity = '0'; }}, 1700); }})();"#
                             );
                             let js = CefString::from(code.as_str());
                             let u = CefString::from("swarm://copy_clean_url.js");
+                            frame.execute_java_script(Some(&js), Some(&u), 0);
+                        }
+                    }
+                }
+                UiCommand::ToggleMuteMedia => {
+                    if let Some(b) = active_browser(&self.rt) {
+                        if let Some(frame) = b.main_frame() {
+                            let js = CefString::from(privacy::TOGGLE_MUTE_MEDIA_SCRIPT);
+                            let u = CefString::from("swarm://toggle_mute.js");
+                            frame.execute_java_script(Some(&js), Some(&u), 0);
+                        }
+                    }
+                }
+                UiCommand::CycleSpeed => {
+                    if let Some(b) = active_browser(&self.rt) {
+                        if let Some(frame) = b.main_frame() {
+                            let js = CefString::from(privacy::CYCLE_SPEED_SCRIPT);
+                            let u = CefString::from("swarm://cycle_speed.js");
                             frame.execute_java_script(Some(&js), Some(&u), 0);
                         }
                     }
