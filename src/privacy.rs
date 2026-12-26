@@ -484,11 +484,17 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
       self.__swarmTwWorkerPatched = true;
       const AD_SIGNIFIER = 'stitched-ad';
       const CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko';
-      const BACKUP_TYPES = ['site', 'pop_embed', 'autoplay', 'thunderdome', 'picture-by-picture', 'embed'];
+      const BACKUP_PROFILES = [
+        { playerType: 'popout', platform: 'web' },
+        { playerType: 'autoplay', platform: 'android' },
+        { playerType: 'embed', platform: 'web' },
+        { playerType: 'mobile_web', platform: 'web' },
+        { playerType: 'thunderdome', platform: 'web' },
+        { playerType: 'site', platform: 'web' }
+      ];
       const origFetch = self.fetch;
       let currentChannel = null;
-      let cachedBackupMediaUrl = null;
-      let cachedBackupAt = 0;
+      const backupCache = {};
 
       function notify(msg) {
         try {
@@ -540,7 +546,7 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
         for (let i = 0; i < lines.length; i++) {
           const line = lines[i].trim();
           if (line.startsWith('#EXT-X-STREAM-INF')) {
-            const bm = line.match(/BANDWIDTH=(\d+)/);
+            const bm = line.match(/BANDWIDTH=(\\d+)/);
             pendingBw = bm ? parseInt(bm[1], 10) : 0;
           } else if (line.startsWith('http://') || line.startsWith('https://')) {
             if (pendingBw > bestBw) {
@@ -553,10 +559,11 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
         return bestUrl;
       }
 
-      async function fetchBackupToken(channel, playerType) {
+      async function fetchBackupToken(channel, playerType, platform) {
         try {
           const r = await origFetch('https://gql.twitch.tv/gql', {
             method: 'POST',
+            credentials: 'omit',
             headers: { 'Client-ID': CLIENT_ID, 'Content-Type': 'application/json' },
             body: JSON.stringify({
               operationName: 'PlaybackAccessToken',
@@ -566,7 +573,14 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
                   sha256Hash: '0828119ded1c13477966434e15800ff57ddacf13ba1911c129dc2200705b0712'
                 }
               },
-              variables: { isLive: true, login: channel, isVod: false, vodID: '', playerType: playerType }
+              variables: {
+                isLive: true,
+                login: channel,
+                isVod: false,
+                vodID: '',
+                playerType: playerType,
+                platform: platform || 'web'
+              }
             })
           });
           if (!r.ok) return null;
@@ -577,34 +591,34 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
 
       async function getCleanBackupMediaPlaylist(channel) {
         const now = Date.now();
-        if (cachedBackupMediaUrl && (now - cachedBackupAt) < 25000) {
+        const cached = backupCache[channel];
+        if (cached && cached.url && (now - cached.at) < 25000) {
           try {
-            const cr = await origFetch(cachedBackupMediaUrl);
+            const cr = await origFetch(cached.url, { credentials: 'omit' });
             if (cr.ok) {
               const ct = await cr.text();
               if (ct.includes('#EXTINF') && !hasAds(ct)) return ct;
             }
           } catch (_) {}
         }
-        for (const pType of BACKUP_TYPES) {
-          const tok = await fetchBackupToken(channel, pType);
+        for (const prof of BACKUP_PROFILES) {
+          const tok = await fetchBackupToken(channel, prof.playerType, prof.platform);
           if (!tok || !tok.value || !tok.signature) continue;
           const masterUrl = 'https://usher.ttvnw.net/api/channel/hls/' + encodeURIComponent(channel) +
             '.m3u8?allow_source=true&fast_bread=true&player_backend=mediaplayer&sig=' +
             encodeURIComponent(tok.signature) + '&token=' + encodeURIComponent(tok.value) +
             '&p=' + Math.floor(Math.random() * 999999);
           try {
-            const mr = await origFetch(masterUrl);
+            const mr = await origFetch(masterUrl, { credentials: 'omit' });
             if (!mr.ok) continue;
             const mt = await mr.text();
             const mediaUrl = pickBackupMediaUrl(mt);
             if (!mediaUrl) continue;
-            const vr = await origFetch(mediaUrl);
+            const vr = await origFetch(mediaUrl, { credentials: 'omit' });
             if (!vr.ok) continue;
             const vt = await vr.text();
             if (vt.includes('#EXTINF') && !hasAds(vt)) {
-              cachedBackupMediaUrl = mediaUrl;
-              cachedBackupAt = now;
+              backupCache[channel] = { url: mediaUrl, at: now };
               return vt;
             }
           } catch (_) {}
