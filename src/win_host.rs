@@ -425,28 +425,29 @@ mod imp {
         let rect_opt = CHROME_OVERLAY_RECT.lock().ok().and_then(|g| *g);
         if let Some((rx, ry, rw, rh)) = rect_opt {
             if rw > 10 && rh > 10 {
-                let rgn_bar = CreateRectRgn(0, 0, w.max(1), ch.max(1));
-                let rgn_pop = CreateRoundRectRgn(
-                    (rx - 2).max(0),
-                    (ry - 2).max(0),
-                    rx + rw + 2,
-                    ry + rh + 2,
-                    16,
-                    16,
-                );
-                let rgn_out = CreateRectRgn(0, 0, 0, 0);
-                if rgn_bar != 0 && rgn_pop != 0 && rgn_out != 0 {
-                    CombineRgn(rgn_out, rgn_bar, rgn_pop, RGN_OR);
-                    let _ = DeleteObject(rgn_bar);
-                    let _ = DeleteObject(rgn_pop);
-                    if SetWindowRgn(chrome, rgn_out, 1) == 0 {
-                        let _ = DeleteObject(rgn_out);
+                let max_x = w.max(1);
+                let max_y = (ch + extra).max(ch.max(1));
+                let x1 = (rx - 2).clamp(0, max_x);
+                let y1 = (ry - 2).clamp(0, max_y);
+                let x2 = (rx + rw + 2).clamp(0, max_x);
+                let y2 = (ry + rh + 2).clamp(0, max_y);
+                if (x2 - x1) > 10 && (y2 - y1) > 10 {
+                    let rgn_bar = CreateRectRgn(0, 0, max_x, ch.max(1));
+                    let rgn_pop = CreateRoundRectRgn(x1, y1, x2, y2, 16, 16);
+                    let rgn_out = CreateRectRgn(0, 0, 0, 0);
+                    if rgn_bar != 0 && rgn_pop != 0 && rgn_out != 0 {
+                        CombineRgn(rgn_out, rgn_bar, rgn_pop, RGN_OR);
+                        let _ = DeleteObject(rgn_bar);
+                        let _ = DeleteObject(rgn_pop);
+                        if SetWindowRgn(chrome, rgn_out, 1) == 0 {
+                            let _ = DeleteObject(rgn_out);
+                        }
+                        return;
                     }
-                    return;
+                    if rgn_bar != 0 { let _ = DeleteObject(rgn_bar); }
+                    if rgn_pop != 0 { let _ = DeleteObject(rgn_pop); }
+                    if rgn_out != 0 { let _ = DeleteObject(rgn_out); }
                 }
-                if rgn_bar != 0 { let _ = DeleteObject(rgn_bar); }
-                if rgn_pop != 0 { let _ = DeleteObject(rgn_pop); }
-                if rgn_out != 0 { let _ = DeleteObject(rgn_out); }
             }
         }
         let _ = SetWindowRgn(chrome, 0, 1);
@@ -697,26 +698,53 @@ mod imp {
 
     pub fn show_active_tab(hwnd: isize) {
         let prev = ACTIVE_TAB_HWND.swap(hwnd, Ordering::SeqCst);
-        if prev != 0 && prev != hwnd {
-            hide_hwnd(prev);
-        }
         if hwnd != 0 {
             let parent = PARENT_HWND.load(Ordering::SeqCst);
             let (w, h) = client_size(parent);
             let ch = if HIDE_CHROME_FS.load(Ordering::SeqCst) { 0 } else { current_chrome_height() };
+            let target_h = (h - ch).max(1);
             unsafe {
-                let _ = SetWindowPos(
-                    hwnd as HWND,
-                    std::ptr::null_mut(),
-                    0,
-                    ch,
-                    w,
-                    (h - ch).max(1),
-                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
-                );
+                let mut needs_pos = true;
+                if parent != 0 {
+                    extern "system" {
+                        fn ScreenToClient(
+                            hwnd: HWND,
+                            lp_point: *mut windows_sys::Win32::Foundation::POINT,
+                        ) -> i32;
+                    }
+                    let mut wr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                    if GetWindowRect(hwnd as HWND, &mut wr) != 0 {
+                        let mut tl = windows_sys::Win32::Foundation::POINT {
+                            x: wr.left,
+                            y: wr.top,
+                        };
+                        if ScreenToClient(parent as HWND, &mut tl) != 0
+                            && tl.x == 0
+                            && tl.y == ch
+                            && (wr.right - wr.left) == w
+                            && (wr.bottom - wr.top) == target_h
+                        {
+                            needs_pos = false;
+                        }
+                    }
+                }
+                if needs_pos {
+                    let _ = SetWindowPos(
+                        hwnd as HWND,
+                        std::ptr::null_mut(),
+                        0,
+                        ch,
+                        w,
+                        target_h,
+                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                    );
+                }
                 ShowWindow(hwnd as HWND, SW_SHOW);
                 SetFocus(hwnd as HWND);
             }
+        }
+        if prev != 0 && prev != hwnd {
+            hide_hwnd(prev);
         }
     }
 }

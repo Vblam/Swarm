@@ -87,6 +87,7 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
     height: 38px; display: flex; align-items: flex-end; gap: 4px;
     padding: 4px 8px 0; background: var(--bg);
     overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+    contain: layout style;
   }}
   .tabs-row::-webkit-scrollbar {{ display: none; }}
   .tab {{
@@ -95,6 +96,7 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
     border-radius: 10px 10px 0 0; background: var(--tab);
     border: 1px solid transparent; border-bottom: none;
     color: var(--muted); cursor: pointer; transition: background .12s;
+    contain: layout style;
   }}
   .tab:hover {{ background: rgba(255,255,255,0.08); color: var(--text); }}
   .tab.active {{
@@ -172,6 +174,7 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
     background: linear-gradient(90deg, transparent, var(--accent), #a5b4fc, transparent);
     background-size: 200% 100%;
     opacity: 0; pointer-events: none; transition: opacity .15s;
+    will-change: transform, opacity;
   }}
   .load-bar.active {{
     opacity: 1;
@@ -203,6 +206,7 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
   .dl-bar-fill {{
     height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), #a5b4fc);
     transition: width .25s ease;
+    will-change: transform, opacity;
   }}
   .dl-bar-fill.indet {{
     width: 45%;
@@ -226,6 +230,7 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
     padding: 0 10px; background: var(--bg);
     border-bottom: 1px solid var(--border);
     overflow-x: auto; scrollbar-width: none;
+    contain: layout style;
   }}
   .bm-row.show {{ display: flex; }}
   .bm-row::-webkit-scrollbar {{ display: none; }}
@@ -284,7 +289,7 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
     font-size: 12px; font-weight: 700; margin-bottom: 8px; padding-bottom: 6px;
     border-bottom: 1px solid rgba(255,255,255,0.08);
   }}
-  .dl-pop-list {{ display: flex; flex-direction: column; gap: 8px; max-height: 210px; overflow-y: auto; }}
+  .dl-pop-list {{ display: flex; flex-direction: column; gap: 8px; max-height: 210px; overflow-y: auto; contain: layout style; }}
   .dl-item {{
     background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);
     border-radius: 9px; padding: 7px 9px;
@@ -303,6 +308,7 @@ pub fn render_chrome_html(port: u16, token: &str) -> String {
     height: 100%; border-radius: 999px;
     background: linear-gradient(90deg, #9146ff, #53fc18);
     transition: width .25s ease;
+    will-change: transform, opacity;
   }}
   .dl-item-fill.indet {{
     width: 45%;
@@ -668,6 +674,7 @@ function renderBookmarksBar(show, bookmarks) {{
     const fav = faviconFor(b.url);
     if (fav) {{
       const img = document.createElement('img');
+      img.decoding = 'async';
       img.src = fav;
       img.onerror = () => img.remove();
       chip.appendChild(img);
@@ -847,6 +854,7 @@ function renderTabs(data) {{
         if (fav) {{
           const img = document.createElement('img');
           img.className = 'tab-fav';
+          img.decoding = 'async';
           img.src = fav;
           img.onerror = () => {{
             if (entry.favUrl === fav) {{
@@ -1198,6 +1206,8 @@ function openDlPop(items) {{
   if (dlPopAutoHide) {{ clearTimeout(dlPopAutoHide); dlPopAutoHide = null; }}
   document.getElementById('suggestBox').classList.remove('show');
   document.getElementById('volPop').classList.remove('show');
+  document.getElementById('cmdPop').classList.remove('show');
+  document.getElementById('tabMenu').classList.remove('show');
   renderDlPop(items);
   const pop = document.getElementById('dlPop');
   const btn = document.getElementById('dlBtn');
@@ -1332,6 +1342,7 @@ function renderSuggestions() {{
     const fav = faviconFor(s.url);
     if (fav) {{
       const img = document.createElement('img');
+      img.decoding = 'async';
       img.src = fav;
       img.onerror = () => img.remove();
       row.appendChild(img);
@@ -1655,7 +1666,7 @@ window.__swarmPing = () => {{
   __swarmPingTimer = setTimeout(() => {{
     __swarmPingTimer = null;
     if (!document.hidden) refresh();
-  }}, 50);
+  }}, 16);
 }};
 refresh();
 setInterval(() => {{

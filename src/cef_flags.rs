@@ -28,33 +28,36 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
         cmd.append_switch_with_value(
             Some(&CefString::from("enable-features")),
             Some(&CefString::from(
-                "D3D11VideoDecoder,PlatformHEVCDecoderSupport,DirectCompositionVideoOverlays,CanvasOopRasterization,ScrollPredictor,HighEfficiencyModeAvailable,CalculateNativeWinOcclusion,ParallelDownloading",
+                "D3D11VideoDecoder,PlatformHEVCDecoderSupport,DirectCompositionVideoOverlays,CanvasOopRasterization,ScrollPredictor,HighEfficiencyModeAvailable,CalculateNativeWinOcclusion",
             )),
         );
     } else {
         cmd.append_switch_with_value(
             Some(&CefString::from("enable-features")),
             Some(&CefString::from(
-                "ScrollPredictor,HighEfficiencyModeAvailable,CalculateNativeWinOcclusion,ParallelDownloading",
+                "ScrollPredictor,HighEfficiencyModeAvailable,CalculateNativeWinOcclusion",
             )),
         );
     }
+
+    // Parallel rasterization threads for silky 144Hz+ scrolling and page paint
+    cmd.append_switch_with_value(Some(&CefString::from("num-raster-threads")), Some(&CefString::from("4")));
 
     // Fast HTTP/3 QUIC networking & disable tracking ping beacons
     cmd.append_switch(Some(&CefString::from("enable-quic")));
     cmd.append_switch(Some(&CefString::from("no-pings")));
 
-    // Enforce tight renderer process cap
+    // Enforce renderer process cap
     cmd.append_switch_with_value(
         Some(&CefString::from("renderer-process-limit")),
         Some(&CefString::from(proc_limit.to_string().as_str())),
     );
 
-    // Tuned V8 memory profile (12 MB semi-space keeps Twitch/YouTube GC pauses low)
+    // Smooth V8 memory profile (16 MB young-gen semi-space cuts micro-stutters on Twitch/YouTube/X)
     cmd.append_switch_with_value(
         Some(&CefString::from("js-flags")),
         Some(&CefString::from(
-            format!("--max-old-space-size={js_heap} --max-semi-space-size=12").as_str(),
+            format!("--max-old-space-size={js_heap} --max-semi-space-size=16").as_str(),
         )),
     );
 

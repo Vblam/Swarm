@@ -30,6 +30,13 @@ jobs:
           } else {
             throw "Could not read version from Cargo.toml"
           }
+          # Hash Cargo.toml WITHOUT the version line so version bumps still reuse the warm Rust/CEF cache!
+          $depsOnly = $raw -replace '(?m)^version\s*=.*$', ''
+          $bytes = [System.Text.Encoding]::UTF8.GetBytes($depsOnly)
+          $sha = [System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes)
+          $depsHash = ([System.BitConverter]::ToString($sha) -replace '-', '').Substring(0, 16).ToLower()
+          "deps_hash=$depsHash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Dependency cache hash: $depsHash"
 
       - name: Check if release tag already exists
         id: check
@@ -58,15 +65,16 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
+            Cargo.lock
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target/release/deps
             target/release/build
             target/release/.fingerprint
-          key: swarm-win-cargo-v2-${{ hashFiles('Cargo.lock') }}
+          key: swarm-win-cargo-v4-${{ steps.meta.outputs.deps_hash }}
           restore-keys: |
-            swarm-win-cargo-v2-
+            swarm-win-cargo-v4-
 
       - name: Ensure Inno Setup 6
         if: steps.check.outputs.exists == 'false'

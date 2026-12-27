@@ -1161,9 +1161,11 @@ fn handle_single_request(
             {
                 if let Some(fp) = req_path {
                     let norm = fp.replace('/', "\\");
-                    let _ = std::process::Command::new("explorer")
-                        .arg(norm)
-                        .spawn();
+                    if std::path::Path::new(&norm).exists() {
+                        let _ = std::process::Command::new("explorer")
+                            .arg(norm)
+                            .spawn();
+                    }
                 }
             }
             send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);

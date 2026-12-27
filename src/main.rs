@@ -354,17 +354,44 @@ fn flush_persistence(state: &SharedAppState) {
     }
 }
 
+fn dir_is_writable(dir: &std::path::Path) -> bool {
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(format!(".swarm_write_test_{}", std::process::id()));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => dir.metadata().map(|m| m.is_dir() && !m.permissions().readonly()).unwrap_or(false),
+    }
+}
+
 fn unique_download_path(dir: &str, suggested: &str) -> PathBuf {
-    let base_dir = PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&base_dir);
+    let mut base_dir = PathBuf::from(dir);
+    if dir.trim().is_empty() || !dir_is_writable(&base_dir) {
+        if let Some(sys_dl) = dirs::download_dir().filter(|p| dir_is_writable(p)) {
+            base_dir = sys_dl;
+        } else {
+            let tmp = std::env::temp_dir();
+            let _ = std::fs::create_dir_all(&tmp);
+            base_dir = tmp;
+        }
+    }
     let clean_name: String = suggested
         .chars()
         .map(|c| if matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
         .collect();
-    let filename = if clean_name.trim().is_empty() {
+    let trimmed = clean_name.trim_matches(|c: char| c.is_whitespace() || c == '.');
+    let filename = if trimmed.is_empty() {
         "download.bin".to_string()
     } else {
-        clean_name
+        trimmed.to_string()
     };
     let candidate = base_dir.join(&filename);
     if !candidate.exists() {
@@ -687,9 +714,19 @@ fn sync_hidden_tabs(rt: &SharedRuntime, active_id: u64) {
         .ok()
         .map(|r| r.tabs.iter().map(|(&k, v)| (k, v.clone())).collect())
         .unwrap_or_default();
+    // Unhide the active tab first so its compositor frame is ready before hiding others.
+    for (tid, b) in &list {
+        if *tid == active_id {
+            if let Some(host) = b.host() {
+                host.was_hidden(0);
+            }
+        }
+    }
     for (tid, b) in list {
-        if let Some(host) = b.host() {
-            host.was_hidden(if tid == active_id { 0 } else { 1 });
+        if tid != active_id {
+            if let Some(host) = b.host() {
+                host.was_hidden(1);
+            }
         }
     }
 }
@@ -1498,12 +1535,13 @@ wrap_download_handler! {
 
         fn on_before_download(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             download_item: Option<&mut DownloadItem>,
             suggested_name: Option<&CefString>,
             callback: Option<&mut BeforeDownloadCallback>,
         ) -> i32 {
             let Some(cb) = callback else { return 0 };
+            let is_popup = browser.as_ref().map(|b| b.is_popup() != 0).unwrap_or(false);
             let dl_dir = self
                 .rt
                 .app_state
@@ -1517,9 +1555,12 @@ wrap_download_handler! {
             let dest_str = dest.to_string_lossy().to_string();
 
             let mut switch_back_to: Option<(local_api::UiDispatcher, u64)> = None;
+            let mut history_snapshot: Option<Vec<DownloadEntry>> = None;
+            let mut log_id: u32 = 0;
 
             if let Some(item) = download_item {
                 let id = item.id();
+                log_id = id;
                 let url = CefString::from(&item.url()).to_string();
                 let filename = dest
                     .file_name()
@@ -1527,7 +1568,8 @@ wrap_download_handler! {
                     .unwrap_or(&name)
                     .to_string();
                 if let Ok(mut st) = self.rt.app_state.lock() {
-                    let is_blank_dl_tab = st.tabs.len() > 1
+                    let is_blank_dl_tab = !is_popup
+                        && st.tabs.len() > 1
                         && st
                             .tabs
                             .iter()
@@ -1573,9 +1615,17 @@ wrap_download_handler! {
                     if st.downloads.len() > 50 {
                         st.downloads.truncate(50);
                     }
-                    local_api::save_downloads_history(&st.downloads);
+                    history_snapshot = Some(st.downloads.clone());
                 }
             }
+
+            if let Some(snapshot) = history_snapshot {
+                local_api::save_downloads_history(&snapshot);
+            }
+            log_startup(&format!(
+                "[download] start id={log_id} tab_id={} popup={is_popup} dest={dest_str}",
+                self.tab_id
+            ));
 
             let cs = CefString::from(dest_str.as_str());
             cb.cont(Some(&cs), 0);
@@ -1613,6 +1663,7 @@ wrap_download_handler! {
 
             let now = now_epoch_ms();
             let mut close_tab_cmd: Option<(local_api::UiDispatcher, u64)> = None;
+            let mut history_snapshot: Option<Vec<DownloadEntry>> = None;
 
             if let Ok(mut st) = self.rt.app_state.lock() {
                 let mut close_tid: Option<u64> = None;
@@ -1662,15 +1713,25 @@ wrap_download_handler! {
                     }
                 }
                 if is_done || canceled {
-                    local_api::save_downloads_history(&st.downloads);
+                    history_snapshot = Some(st.downloads.clone());
                 }
                 if let Some(tid) = close_tid {
-                    if st.tabs.len() > 1 {
+                    if st.tabs.len() > 1
+                        && st.active_tab_id != tid
+                        && st.tabs.iter().any(|t| t.id == tid)
+                    {
                         if let Some(disp) = st.ui_dispatch.clone() {
                             close_tab_cmd = Some((disp, tid));
                         }
                     }
                 }
+            }
+
+            if let Some(snapshot) = history_snapshot {
+                local_api::save_downloads_history(&snapshot);
+                log_startup(&format!(
+                    "[download] finished id={id} done={is_done} canceled={canceled} bytes={received}/{total}"
+                ));
             }
 
             if let Some((disp, tid)) = close_tab_cmd {
@@ -2117,6 +2178,14 @@ wrap_life_span_handler! {
                 return;
             }
 
+            if !self.is_chrome && b.is_popup() != 0 {
+                log_startup(&format!(
+                    "[popup] on_after_created tab_id={} hwnd=0x{:x}",
+                    self.tab_id, hwnd
+                ));
+                return;
+            }
+
             if let Ok(mut reg) = self.rt.registry.lock() {
                 reg.tabs.insert(self.tab_id, b.clone());
             }
@@ -2205,6 +2274,17 @@ wrap_life_span_handler! {
         fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
             if !self.is_chrome {
                 if let Some(b) = browser {
+                    if b.is_popup() != 0 {
+                        let hwnd = b
+                            .host()
+                            .map(|h| cef_hwnd_to_isize(h.window_handle()))
+                            .unwrap_or(0);
+                        log_startup(&format!(
+                            "[popup] do_close tab_id={} hwnd=0x{:x}",
+                            self.tab_id, hwnd
+                        ));
+                        return 0;
+                    }
                     if let Some(host) = b.host() {
                         let hwnd = cef_hwnd_to_isize(host.window_handle());
                         if hwnd != 0 {
