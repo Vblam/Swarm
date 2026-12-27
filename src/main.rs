@@ -53,7 +53,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-const SEVENTV_SCRIPT: &str = include_str!("../assets/seventv_inject.js");
+use extensions::SEVENTV_SCRIPT;
 
 #[inline]
 fn cef_hwnd_to_isize(h: cef::sys::cef_window_handle_t) -> isize {
@@ -67,11 +67,17 @@ fn isize_to_cef_hwnd(h: isize) -> cef::sys::cef_window_handle_t {
 
 fn log_startup(msg: &str) {
     let path = data_dir().join("cef_startup.log");
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
+    let truncate = std::fs::metadata(&path)
+        .map(|m| m.len() > 512 * 1024)
+        .unwrap_or(false);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true);
+    if truncate {
+        opts.write(true).truncate(true);
+    } else {
+        opts.append(true);
+    }
+    if let Ok(mut f) = opts.open(path) {
         let _ = writeln!(f, "{msg}");
     }
 }
@@ -106,66 +112,232 @@ fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
     if n.is_empty() || n.len() > h.len() {
         return false;
     }
-    h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
-}
-
-fn is_known_ad_url(url: &str) -> bool {
-    contains_ascii_ci(url, "youtube.com/api/stats/ads")
-        || contains_ascii_ci(url, "youtube.com/pagead/")
-        || contains_ascii_ci(url, "youtube.com/ptracking")
-        || contains_ascii_ci(url, "doubleclick.net")
-        || contains_ascii_ci(url, "googlesyndication.com")
-        || contains_ascii_ci(url, "googleadservices.com")
-        || contains_ascii_ci(url, "adservice.google.com")
-        || contains_ascii_ci(url, "youtube.com/get_midroll_info")
-}
-
-fn is_auth_host(url: &str) -> bool {
-    contains_ascii_ci(url, "accounts.google.com")
-        || contains_ascii_ci(url, "appleid.apple.com")
-        || contains_ascii_ci(url, "login.live.com")
-        || contains_ascii_ci(url, "x.com/i/flow")
-        || contains_ascii_ci(url, "x.com/login")
-        || contains_ascii_ci(url, "x.com/i/api")
-        || contains_ascii_ci(url, "twitter.com/i/flow")
-        || contains_ascii_ci(url, "twitter.com/login")
-        || contains_ascii_ci(url, "api.x.com")
-        || contains_ascii_ci(url, "api.twitter.com")
-        || contains_ascii_ci(url, "twimg.com")
-        || contains_ascii_ci(url, "arkoselabs.com")
-        || contains_ascii_ci(url, "funcaptcha.com")
-        || contains_ascii_ci(url, "challenges.cloudflare.com")
-        || contains_ascii_ci(url, "hcaptcha.com")
-        || contains_ascii_ci(url, "recaptcha.net")
-        || contains_ascii_ci(url, "gstatic.com/recaptcha")
-        || contains_ascii_ci(url, "accounts.youtube.com")
-        || contains_ascii_ci(url, "firebaseapp.com/__/auth")
-        || contains_ascii_ci(url, "web.app/__/auth")
-        || contains_ascii_ci(url, "supabase.co/auth")
-        || contains_ascii_ci(url, "auth0.com")
-        || contains_ascii_ci(url, "clerk.accounts.dev")
-        || contains_ascii_ci(url, "discord.com/oauth2")
-        || contains_ascii_ci(url, "id.twitch.tv")
-        || contains_ascii_ci(url, "github.com/login/oauth")
-        || contains_ascii_ci(url, "accounts.google.com/gsi")
-}
-
-static SESSION_SAVE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-fn persist_session(state: &SharedAppState) {
-    let gen = SESSION_SAVE_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-    let state_clone = state.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        if SESSION_SAVE_GEN.load(std::sync::atomic::Ordering::SeqCst) != gen {
-            return;
+    let first = n[0].to_ascii_lowercase();
+    let max = h.len() - n.len();
+    let mut i = 0;
+    while i <= max {
+        if h[i].to_ascii_lowercase() == first && h[i..i + n.len()].eq_ignore_ascii_case(n) {
+            return true;
         }
-        let saved: Vec<session::SavedTab> = {
-            let Ok(st) = state_clone.lock() else { return };
-            if !st.settings.restore_session {
-                return;
+        i += 1;
+    }
+    false
+}
+
+#[inline]
+fn host_matches(host: &str, domain: &str) -> bool {
+    let hb = host.as_bytes();
+    let db = domain.as_bytes();
+    if hb.len() == db.len() {
+        hb.eq_ignore_ascii_case(db)
+    } else if hb.len() > db.len() {
+        let start = hb.len() - db.len();
+        hb[start - 1] == b'.' && hb[start..].eq_ignore_ascii_case(db)
+    } else {
+        false
+    }
+}
+
+#[inline]
+fn is_known_ad_url_with_host(url: &str, host: &str) -> bool {
+    if host_matches(host, "doubleclick.net")
+        || host_matches(host, "googlesyndication.com")
+        || host_matches(host, "googleadservices.com")
+        || host_matches(host, "adservice.google.com")
+    {
+        return true;
+    }
+    if host_matches(host, "youtube.com") {
+        return contains_ascii_ci(url, "/api/stats/ads")
+            || contains_ascii_ci(url, "/pagead/")
+            || contains_ascii_ci(url, "/ptracking")
+            || contains_ascii_ci(url, "/get_midroll_info");
+    }
+    false
+}
+
+const AUTH_EXACT_OR_SUFFIX_HOSTS: &[&str] = &[
+    "accounts.google.com",
+    "appleid.apple.com",
+    "login.live.com",
+    "api.x.com",
+    "api.twitter.com",
+    "twimg.com",
+    "arkoselabs.com",
+    "funcaptcha.com",
+    "challenges.cloudflare.com",
+    "hcaptcha.com",
+    "recaptcha.net",
+    "accounts.youtube.com",
+    "auth0.com",
+    "clerk.accounts.dev",
+    "id.twitch.tv",
+];
+
+#[inline]
+fn is_auth_host_with_host(url: &str, host: &str) -> bool {
+    if host.is_empty() {
+        return false;
+    }
+    if AUTH_EXACT_OR_SUFFIX_HOSTS.iter().any(|d| host_matches(host, d)) {
+        return true;
+    }
+    if host_matches(host, "x.com") || host_matches(host, "twitter.com") {
+        return contains_ascii_ci(url, "/i/flow")
+            || contains_ascii_ci(url, "/login")
+            || contains_ascii_ci(url, "/i/api");
+    }
+    if host_matches(host, "gstatic.com") {
+        return contains_ascii_ci(url, "/recaptcha");
+    }
+    if host_matches(host, "firebaseapp.com") || host_matches(host, "web.app") {
+        return contains_ascii_ci(url, "/__/auth");
+    }
+    if host_matches(host, "supabase.co") {
+        return contains_ascii_ci(url, "/auth");
+    }
+    if host_matches(host, "discord.com") {
+        return contains_ascii_ci(url, "/oauth2");
+    }
+    if host_matches(host, "github.com") {
+        return contains_ascii_ci(url, "/login/oauth");
+    }
+    false
+}
+
+#[inline]
+fn is_auth_host(url: &str) -> bool {
+    is_auth_host_with_host(url, adblock_engine::extract_host_slice(url))
+}
+
+#[derive(Copy, Clone)]
+enum PersistKind {
+    Session,
+    History,
+    FlushAndStop,
+}
+
+struct PersistHandle {
+    tx: std::sync::mpsc::Sender<PersistKind>,
+}
+
+static PERSIST_TX: std::sync::OnceLock<std::sync::Mutex<Option<PersistHandle>>> =
+    std::sync::OnceLock::new();
+
+fn start_persistence_worker(state: SharedAppState) {
+    let (tx, rx) = std::sync::mpsc::channel::<PersistKind>();
+    let _ = PERSIST_TX.set(std::sync::Mutex::new(Some(PersistHandle { tx })));
+    let _ = std::thread::Builder::new()
+        .name("swarm-persist".to_string())
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            let mut session_dirty = false;
+            let mut history_dirty = false;
+            let debounce = std::time::Duration::from_millis(450);
+
+            loop {
+                let msg = if session_dirty || history_dirty {
+                    match rx.recv_timeout(debounce) {
+                        Ok(m) => Some(m),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                            Some(PersistKind::FlushAndStop)
+                        }
+                    }
+                } else {
+                    match rx.recv() {
+                        Ok(m) => Some(m),
+                        Err(_) => Some(PersistKind::FlushAndStop),
+                    }
+                };
+
+                let mut stop = false;
+                if let Some(m) = msg {
+                    match m {
+                        PersistKind::Session => session_dirty = true,
+                        PersistKind::History => history_dirty = true,
+                        PersistKind::FlushAndStop => stop = true,
+                    }
+                    // Coalesce burst events already queued
+                    while let Ok(extra) = rx.try_recv() {
+                        match extra {
+                            PersistKind::Session => session_dirty = true,
+                            PersistKind::History => history_dirty = true,
+                            PersistKind::FlushAndStop => stop = true,
+                        }
+                    }
+                    if !stop {
+                        continue;
+                    }
+                }
+
+                if session_dirty {
+                    session_dirty = false;
+                    let saved_opt: Option<Vec<session::SavedTab>> = state.lock().ok().and_then(|st| {
+                        if !st.settings.restore_session {
+                            return None;
+                        }
+                        Some(
+                            st.tabs
+                                .iter()
+                                .filter(|t| {
+                                    (t.url.starts_with("http://") || t.url.starts_with("https://"))
+                                        && !t.url.starts_with("http://127.0.0.1:")
+                                })
+                                .map(|t| session::SavedTab {
+                                    url: t.url.clone(),
+                                    title: t.title.clone(),
+                                    active: t.id == st.active_tab_id,
+                                })
+                                .collect(),
+                        )
+                    });
+                    if let Some(saved) = saved_opt {
+                        session::save_session(&saved);
+                    }
+                }
+                if history_dirty {
+                    history_dirty = false;
+                    let hist_opt = state.lock().ok().and_then(|mut st| st.history.take_dirty_json());
+                    if let Some((path, json)) = hist_opt {
+                        let _ = settings::atomic_write(&path, json.as_bytes());
+                    }
+                }
+                if stop {
+                    break;
+                }
             }
-            st.tabs
+        });
+}
+
+#[inline]
+fn signal_persist(kind: PersistKind) {
+    if let Some(lock) = PERSIST_TX.get() {
+        if let Ok(guard) = lock.lock() {
+            if let Some(h) = guard.as_ref() {
+                let _ = h.tx.send(kind);
+            }
+        }
+    }
+}
+
+#[inline]
+fn persist_session(_state: &SharedAppState) {
+    signal_persist(PersistKind::Session);
+}
+
+#[inline]
+fn schedule_history_save() {
+    signal_persist(PersistKind::History);
+}
+
+fn flush_persistence(state: &SharedAppState) {
+    signal_persist(PersistKind::FlushAndStop);
+    if let Ok(mut st) = state.lock() {
+        st.history.save_if_dirty();
+        if st.settings.restore_session {
+            let saved: Vec<session::SavedTab> = st
+                .tabs
                 .iter()
                 .filter(|t| {
                     (t.url.starts_with("http://") || t.url.starts_with("https://"))
@@ -176,10 +348,10 @@ fn persist_session(state: &SharedAppState) {
                     title: t.title.clone(),
                     active: t.id == st.active_tab_id,
                 })
-                .collect()
-        };
-        session::save_session(&saved);
-    });
+                .collect();
+            session::save_session(&saved);
+        }
+    }
 }
 
 fn unique_download_path(dir: &str, suggested: &str) -> PathBuf {
@@ -496,10 +668,7 @@ fn spawn_tab_on_ui(rt: &SharedRuntime, url_opt: Option<String>, activate: bool) 
         None,
         None,
     );
-    let state_for_save = rt.app_state.clone();
-    std::thread::spawn(move || {
-        persist_session(&state_for_save);
-    });
+    persist_session(&rt.app_state);
 }
 
 fn focus_active_browser(rt: &SharedRuntime) {
@@ -869,8 +1038,19 @@ wrap_task! {
                 UiCommand::ToggleMuteActive => {
                     let active_id = self.rt.app_state.lock().ok().map(|s| s.active_tab_id).unwrap_or(0);
                     if active_id != 0 {
-                        let mut task = UiCommandTask::new(UiCommand::ToggleMuteTab { id: active_id }, self.rt.clone());
-                        let _ = post_task(ThreadId::UI, Some(&mut task));
+                        let browser_opt = self.rt.registry.lock().ok().and_then(|r| r.tabs.get(&active_id).cloned());
+                        if let Some(b) = browser_opt {
+                            if let Some(host) = b.host() {
+                                let next_muted = host.is_audio_muted() == 0;
+                                host.set_audio_muted(if next_muted { 1 } else { 0 });
+                                if let Ok(mut st) = self.rt.app_state.lock() {
+                                    if let Some(tab) = st.tabs.iter_mut().find(|t| t.id == active_id) {
+                                        tab.muted = next_muted;
+                                    }
+                                }
+                                notify_chrome_refresh(&self.rt);
+                            }
+                        }
                     }
                 }
                 UiCommand::ToggleForceDark => {
@@ -989,6 +1169,12 @@ wrap_task! {
                 }
                 UiCommand::SweepIdleTabs => {
                     sweep_idle_tabs_on_ui(&self.rt, false);
+                }
+                UiCommand::SetChromeOverlay { extra_height, rect } => {
+                    win_host::set_chrome_overlay_rect(*extra_height, *rect);
+                }
+                UiCommand::FocusWindow => {
+                    win_host::bring_to_front();
                 }
                 UiCommand::DestroyChildHwnd { hwnd } => win_host::destroy_child_hwnd(*hwnd),
                 UiCommand::SyncActiveZoom => {
@@ -1207,65 +1393,83 @@ wrap_resource_request_handler! {
             let Some(req) = request else {
                 return ReturnValue::CONTINUE;
             };
+            let req_type = req.resource_type();
+            let is_main_frame = matches!(req_type, cef::ResourceType::MAIN_FRAME);
+            let ab_on = adblock_engine::is_enabled_fast();
+            // Fast exit: when shields are off and this isn't a main-frame navigation, zero allocations & zero locks!
+            if !ab_on && !is_main_frame {
+                return ReturnValue::CONTINUE;
+            }
+
             let url = CefString::from(&req.url()).to_string();
             if url.is_empty()
                 || url.starts_with("data:")
                 || url.starts_with("blob:")
                 || url.starts_with("about:")
                 || url.starts_with("file:")
+                || url.starts_with("swarm://")
                 || url.starts_with("chrome://")
                 || url.starts_with("devtools://")
                 || url.starts_with("http://127.0.0.1:")
-                || url.starts_with("https://static-cdn.jtvnw.net/")
-                || url.starts_with("https://cdn.7tv.app/")
-                || url.starts_with("https://i.ytimg.com/")
-                || url.starts_with("https://yt3.ggpht.com/")
-                || url.starts_with("https://fonts.gstatic.com/")
-                || url.starts_with("https://fonts.googleapis.com/")
-                || url.starts_with("https://assets.twitch.tv/")
-                || url.starts_with("https://yt3.googleusercontent.com/")
-                || url.starts_with("https://lh3.googleusercontent.com/")
-                || url.starts_with("https://avatars.githubusercontent.com/")
-                || url.starts_with("https://pbs.twimg.com/")
-                || url.starts_with("https://abs.twimg.com/")
-                || url.starts_with("wss://irc-ws.chat.twitch.tv/")
-                || url.starts_with("wss://pubsub-edge.twitch.tv/")
-                || is_auth_host(&url)
             {
                 return ReturnValue::CONTINUE;
             }
-            let req_type = req.resource_type();
 
-            if matches!(req_type, cef::ResourceType::MAIN_FRAME)
-                && (url.starts_with("http://") || url.starts_with("https://"))
-            {
-                if let Ok(mut st) = self.rt.app_state.lock() {
+            if is_main_frame && (url.starts_with("http://") || url.starts_with("https://")) {
+                let recorded = if let Ok(mut st) = self.rt.app_state.lock() {
                     st.history.record(&url, &url);
+                    true
+                } else {
+                    false
+                };
+                if recorded {
+                    schedule_history_save();
                 }
+            }
+
+            if !ab_on {
+                return ReturnValue::CONTINUE;
+            }
+
+            let url_host = adblock_engine::extract_host_slice(&url);
+            if matches!(
+                url_host,
+                "static-cdn.jtvnw.net"
+                    | "cdn.7tv.app"
+                    | "i.ytimg.com"
+                    | "yt3.ggpht.com"
+                    | "fonts.gstatic.com"
+                    | "fonts.googleapis.com"
+                    | "assets.twitch.tv"
+                    | "yt3.googleusercontent.com"
+                    | "lh3.googleusercontent.com"
+                    | "avatars.githubusercontent.com"
+                    | "pbs.twimg.com"
+                    | "abs.twimg.com"
+                    | "irc-ws.chat.twitch.tv"
+                    | "pubsub-edge.twitch.tv"
+            ) || is_auth_host_with_host(&url, url_host)
+            {
+                return ReturnValue::CONTINUE;
             }
 
             let source_url = frame
                 .map(|f| CefString::from(&f.url()).to_string())
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| url.clone());
+            let src_host = adblock_engine::extract_host_slice(&source_url);
 
-            if is_auth_host(&source_url) {
+            if is_auth_host_with_host(&source_url, src_host) {
                 return ReturnValue::CONTINUE;
             }
 
-            if url.starts_with("blob:")
-                || url.starts_with("data:")
-                || url.starts_with("about:")
-                || url.starts_with("swarm://")
-                || url.starts_with("http://127.0.0.1:")
-            {
-                return ReturnValue::CONTINUE;
-            }
             let rt_str = map_resource_type(req_type);
+            let check_wl = adblock_engine::has_whitelist_fast();
             if let Ok(engine) = self.rt.adblock.lock() {
                 if engine.is_enabled()
-                    && !engine.is_whitelisted(&source_url)
-                    && (is_known_ad_url(&url) || engine.should_block(&url, &source_url, rt_str))
+                    && (!check_wl || !engine.is_whitelisted_host(src_host))
+                    && (is_known_ad_url_with_host(&url, url_host)
+                        || engine.should_block(&url, &source_url, rt_str))
                 {
                     stats::inc_ads_blocked();
                     return ReturnValue::CANCEL;
@@ -1328,7 +1532,13 @@ wrap_download_handler! {
                             .tabs
                             .iter()
                             .find(|t| t.id == self.tab_id)
-                            .map(|t| !t.can_go_back && !t.url.starts_with("http://127.0.0.1:"))
+                            .map(|t| {
+                                !t.can_go_back
+                                    && !t.url.starts_with("http://127.0.0.1:")
+                                    && (t.url.is_empty()
+                                        || t.url == "about:blank"
+                                        || t.title == t.url)
+                            })
                             .unwrap_or(false);
                     let auto_close_tab_id = if is_blank_dl_tab {
                         if let Some(other_id) = st.tabs.iter().find(|t| t.id != self.tab_id).map(|t| t.id) {
@@ -1489,18 +1699,29 @@ wrap_display_handler! {
             }
             let audio_mark = "\u{200B}\u{200C}";
             let is_playing = raw_text.starts_with(audio_mark);
-            let text = raw_text.trim_start_matches(audio_mark).to_string();
+            let text = raw_text.trim_start_matches(audio_mark);
+            let mut changed = false;
             if let Ok(mut st) = self.rt.app_state.lock() {
                 if let Some(tab) = st.tabs.iter_mut().find(|tab| tab.id == self.tab_id) {
-                    tab.has_audio = is_playing;
+                    if tab.has_audio != is_playing {
+                        tab.has_audio = is_playing;
+                        changed = true;
+                    }
                     if !text.is_empty() {
-                        tab.title = if text == "Swarm" && tab.url.starts_with("http://127.0.0.1:") {
-                            "New Tab".to_string()
+                        let next_title = if text == "Swarm" && tab.url.starts_with("http://127.0.0.1:") {
+                            "New Tab"
                         } else {
                             text
                         };
+                        if tab.title != next_title {
+                            tab.title = next_title.to_string();
+                            changed = true;
+                        }
                     }
                 }
+            }
+            if changed {
+                notify_chrome_refresh(&self.rt);
             }
         }
 
@@ -1520,16 +1741,20 @@ wrap_display_handler! {
             }
             let Some(u) = url else { return };
             let url_str = u.to_string();
+            let mut changed = false;
             if let Ok(mut st) = self.rt.app_state.lock() {
                 if let Some(tab) = st.tabs.iter_mut().find(|tab| tab.id == self.tab_id) {
                     if tab.url != url_str {
                         tab.has_audio = false;
+                        tab.url = url_str;
+                        changed = true;
                     }
-                    tab.url = url_str;
                 }
             }
-            notify_chrome_refresh(&self.rt);
-            persist_session(&self.rt.app_state);
+            if changed {
+                notify_chrome_refresh(&self.rt);
+                persist_session(&self.rt.app_state);
+            }
         }
 
         fn on_fullscreen_mode_change(
@@ -1571,14 +1796,26 @@ wrap_load_handler! {
             if self.is_chrome {
                 return;
             }
+            let loading = is_loading != 0;
+            let back = can_go_back != 0;
+            let fwd = can_go_forward != 0;
+            let mut changed = false;
             if let Ok(mut st) = self.rt.app_state.lock() {
                 if let Some(tab) = st.tabs.iter_mut().find(|t| t.id == self.tab_id) {
-                    tab.is_loading = is_loading != 0;
-                    tab.can_go_back = can_go_back != 0;
-                    tab.can_go_forward = can_go_forward != 0;
+                    if tab.is_loading != loading
+                        || tab.can_go_back != back
+                        || tab.can_go_forward != fwd
+                    {
+                        tab.is_loading = loading;
+                        tab.can_go_back = back;
+                        tab.can_go_forward = fwd;
+                        changed = true;
+                    }
                 }
             }
-            notify_chrome_refresh(&self.rt);
+            if changed {
+                notify_chrome_refresh(&self.rt);
+            }
         }
 
         fn on_load_start(
@@ -1594,59 +1831,57 @@ wrap_load_handler! {
             let url = CefString::from(&frame.url()).to_string();
             if frame.is_main() == 0 {
                 // Allow 7TV emotes in Twitch embed chat iframes & adblock in embedded Twitch players (Multistream)
-                let is_tw_chat = url.contains("twitch.tv/embed/") && url.contains("/chat");
-                let is_tw_player = url.contains("player.twitch.tv/");
-                if is_tw_chat || is_tw_player {
-                    if let Ok(settings) = self.rt.app_state.lock().map(|st| st.settings.clone()) {
-                        if is_tw_chat && settings.enable_seventv {
-                            let sv_cs = CefString::from(SEVENTV_SCRIPT);
-                            let sv_url = CefString::from("swarm://seventv.js");
-                            frame.execute_java_script(Some(&sv_cs), Some(&sv_url), 0);
-                        }
-                        if is_tw_player && settings.enable_adblock && settings.enable_twitch_adblock {
-                            let tw_cs = CefString::from(privacy::TWITCH_ADBLOCK_SCRIPT);
-                            let tw_url = CefString::from("swarm://tw_adblock.js");
-                            frame.execute_java_script(Some(&tw_cs), Some(&tw_url), 0);
-                        }
-                    }
-                }
+                inject_twitch_embed_scripts(&self.rt, frame, &url);
                 return;
             }
             if !url.starts_with("http://") && !url.starts_with("https://") {
                 return;
             }
-            let settings = self
+            let host = adblock_engine::extract_host_slice(&url);
+            let is_yt = host_matches(host, "youtube.com");
+            let is_tw = host_matches(host, "twitch.tv");
+            let (enable_adblock, enable_tw_ad, force_dark) = self
                 .rt
                 .app_state
                 .lock()
-                .map(|st| st.settings.clone())
-                .unwrap_or_default();
-            if settings.enable_adblock {
-                let is_wl = self
-                    .rt
-                    .adblock
-                    .lock()
-                    .map(|ab| ab.is_whitelisted(&url))
-                    .unwrap_or(false);
-                if !is_wl && url.contains("youtube.com") {
+                .map(|st| {
+                    let fd = !host.is_empty()
+                        && st
+                            .settings
+                            .force_dark_sites
+                            .iter()
+                            .any(|d| d.eq_ignore_ascii_case(host));
+                    (
+                        st.settings.enable_adblock,
+                        st.settings.enable_twitch_adblock,
+                        fd,
+                    )
+                })
+                .unwrap_or((true, true, false));
+
+            if enable_adblock && (is_yt || (is_tw && enable_tw_ad)) {
+                let is_wl = adblock_engine::has_whitelist_fast()
+                    && self
+                        .rt
+                        .adblock
+                        .lock()
+                        .map(|ab| ab.is_whitelisted_host(host))
+                        .unwrap_or(false);
+                if !is_wl && is_yt {
                     let yt_cs = CefString::from(privacy::YOUTUBE_ADBLOCK_SCRIPT);
                     let yt_url = CefString::from("swarm://yt_adblock_early.js");
                     frame.execute_java_script(Some(&yt_cs), Some(&yt_url), 0);
                 }
-                if !is_wl && settings.enable_twitch_adblock && url.contains("twitch.tv") {
+                if !is_wl && is_tw && enable_tw_ad {
                     let tw_cs = CefString::from(privacy::TWITCH_ADBLOCK_SCRIPT);
                     let tw_url = CefString::from("swarm://tw_adblock_early.js");
                     frame.execute_java_script(Some(&tw_cs), Some(&tw_url), 0);
                 }
             }
-            if let Ok(parsed) = url::Url::parse(&url) {
-                if let Some(host) = parsed.host_str().map(|h| h.to_lowercase()) {
-                    if settings.force_dark_sites.iter().any(|d| d == &host) {
-                        let dk_cs = CefString::from(privacy::FORCE_DARK_APPLY_SCRIPT);
-                        let dk_url = CefString::from("swarm://force_dark_early.js");
-                        frame.execute_java_script(Some(&dk_cs), Some(&dk_url), 0);
-                    }
-                }
+            if force_dark {
+                let dk_cs = CefString::from(privacy::FORCE_DARK_APPLY_SCRIPT);
+                let dk_url = CefString::from("swarm://force_dark_early.js");
+                frame.execute_java_script(Some(&dk_cs), Some(&dk_url), 0);
             }
         }
 
@@ -1662,35 +1897,43 @@ wrap_load_handler! {
             let Some(frame) = frame else { return };
             if frame.is_main() == 0 {
                 let sf_url = CefString::from(&frame.url()).to_string();
-                let is_tw_chat = sf_url.contains("twitch.tv/embed/") && sf_url.contains("/chat");
-                let is_tw_player = sf_url.contains("player.twitch.tv/");
-                if is_tw_chat || is_tw_player {
-                    if let Ok(settings) = self.rt.app_state.lock().map(|st| st.settings.clone()) {
-                        if is_tw_chat && settings.enable_seventv {
-                            let sv_cs = CefString::from(SEVENTV_SCRIPT);
-                            let sv_url = CefString::from("swarm://seventv.js");
-                            frame.execute_java_script(Some(&sv_cs), Some(&sv_url), 0);
-                        }
-                        if is_tw_player && settings.enable_adblock && settings.enable_twitch_adblock {
-                            let tw_cs = CefString::from(privacy::TWITCH_ADBLOCK_SCRIPT);
-                            let tw_url = CefString::from("swarm://tw_adblock.js");
-                            frame.execute_java_script(Some(&tw_cs), Some(&tw_url), 0);
-                        }
-                    }
-                }
+                inject_twitch_embed_scripts(&self.rt, frame, &sf_url);
                 return;
             }
             let url = CefString::from(&frame.url()).to_string();
-            if !url.starts_with("http://") && !url.starts_with("https://") {
-                return;
-            }
-            if url.starts_with("http://127.0.0.1:") {
+            if (!url.starts_with("http://") && !url.starts_with("https://"))
+                || url.starts_with("http://127.0.0.1:")
+            {
                 return;
             }
 
-            let settings = match self.rt.app_state.lock() {
-                Ok(st) => st.settings.clone(),
-                Err(_) => return,
+            let Ok((
+                ui_sounds_enabled,
+                ui_sound_typing,
+                ui_sounds_pack,
+                ui_sounds_volume,
+                search_engine,
+                enable_sponsorblock,
+                youtube_auto_max_quality,
+                enable_seventv,
+                enable_twitch_autoclaim,
+                enable_cookie_dismisser,
+            )) = self.rt.app_state.lock().map(|st| {
+                let s = &st.settings;
+                (
+                    s.ui_sounds_enabled,
+                    s.ui_sound_typing,
+                    s.ui_sounds_pack.clone(),
+                    s.ui_sounds_volume,
+                    s.search_engine.clone(),
+                    s.enable_sponsorblock,
+                    s.youtube_auto_max_quality,
+                    s.enable_seventv,
+                    s.enable_twitch_autoclaim,
+                    s.enable_cookie_dismisser,
+                )
+            }) else {
+                return;
             };
 
             // Batch always-on lightweight helpers into 1 IPC call instead of 3+ separate V8 compiles
@@ -1705,28 +1948,29 @@ wrap_load_handler! {
             core_bundle.push_str(privacy::AUDIO_DETECT_SCRIPT);
             core_bundle.push(';');
             core_bundle.push_str(privacy::SHIFT_SCROLL_VOLUME_SCRIPT);
-            if settings.ui_sounds_enabled && settings.ui_sound_typing {
+            if ui_sounds_enabled && ui_sound_typing {
                 core_bundle.push(';');
                 core_bundle.push_str(&privacy::typing_sfx_script(
-                    &settings.ui_sounds_pack,
-                    settings.ui_sounds_volume,
+                    &ui_sounds_pack,
+                    ui_sounds_volume,
                 ));
             }
             let core_cs = CefString::from(core_bundle.as_str());
             let core_url = CefString::from("swarm://core_helpers.js");
             frame.execute_java_script(Some(&core_cs), Some(&core_url), 0);
 
-            if !is_auth_host(&url) {
-                let ctx_script = privacy::custom_context_menu_script(&settings.search_engine);
+            let host = adblock_engine::extract_host_slice(&url);
+            if !is_auth_host_with_host(&url, host) {
+                let ctx_script = privacy::custom_context_menu_script(&search_engine);
                 let ctx_cs = CefString::from(ctx_script.as_str());
                 let ctx_url = CefString::from("swarm://ctx_menu.js");
                 frame.execute_java_script(Some(&ctx_cs), Some(&ctx_url), 0);
             }
 
-            let is_yt = url.contains("youtube.com");
-            let is_tw = url.contains("twitch.tv");
+            let is_yt = host_matches(host, "youtube.com");
+            let is_tw = host_matches(host, "twitch.tv");
             if is_yt {
-                if settings.enable_sponsorblock {
+                if enable_sponsorblock {
                     let sb_cs = CefString::from(privacy::SPONSORBLOCK_SCRIPT);
                     let sb_url = CefString::from("swarm://sponsorblock.js");
                     frame.execute_java_script(Some(&sb_cs), Some(&sb_url), 0);
@@ -1734,18 +1978,18 @@ wrap_load_handler! {
                 let ysk_cs = CefString::from(privacy::YOUTUBE_SHORTCUTS_FIX_SCRIPT);
                 let ysk_url = CefString::from("swarm://yt_shortcuts.js");
                 frame.execute_java_script(Some(&ysk_cs), Some(&ysk_url), 0);
-                if settings.youtube_auto_max_quality {
+                if youtube_auto_max_quality {
                     let q_cs = CefString::from(privacy::YOUTUBE_AUTO_QUALITY_SCRIPT);
                     let q_url = CefString::from("swarm://yt_auto_quality.js");
                     frame.execute_java_script(Some(&q_cs), Some(&q_url), 0);
                 }
             } else if is_tw {
-                if settings.enable_seventv {
+                if enable_seventv {
                     let sv_cs = CefString::from(SEVENTV_SCRIPT);
                     let sv_url = CefString::from("swarm://seventv.js");
                     frame.execute_java_script(Some(&sv_cs), Some(&sv_url), 0);
                 }
-                if settings.enable_twitch_autoclaim {
+                if enable_twitch_autoclaim {
                     let tc_cs = CefString::from(privacy::TWITCH_AUTOCLAIM_SCRIPT);
                     let tc_url = CefString::from("swarm://twitch_autoclaim.js");
                     frame.execute_java_script(Some(&tc_cs), Some(&tc_url), 0);
@@ -1753,18 +1997,45 @@ wrap_load_handler! {
             }
 
             // Skip cookie-banner DOM observer on major sites that don't need it
-            if settings.enable_cookie_dismisser
+            if enable_cookie_dismisser
                 && !is_tw
                 && !is_yt
-                && !url.contains("kick.com")
-                && !url.contains("github.com")
-                && !url.contains("discord.com")
+                && !host_matches(host, "kick.com")
+                && !host_matches(host, "github.com")
+                && !host_matches(host, "discord.com")
             {
                 let cd_cs = CefString::from(privacy::COOKIE_DISMISSER_SCRIPT);
                 let cd_url = CefString::from("swarm://cookie_dismisser.js");
                 frame.execute_java_script(Some(&cd_cs), Some(&cd_url), 0);
             }
         }
+    }
+}
+
+fn inject_twitch_embed_scripts(rt: &SharedRuntime, frame: &mut Frame, url: &str) {
+    let is_tw_chat = url.contains("twitch.tv/embed/") && url.contains("/chat");
+    let is_tw_player = url.contains("player.twitch.tv/");
+    if !is_tw_chat && !is_tw_player {
+        return;
+    }
+    let Ok((enable_seventv, enable_adblock, enable_tw_ad)) = rt.app_state.lock().map(|st| {
+        (
+            st.settings.enable_seventv,
+            st.settings.enable_adblock,
+            st.settings.enable_twitch_adblock,
+        )
+    }) else {
+        return;
+    };
+    if is_tw_chat && enable_seventv {
+        let sv_cs = CefString::from(SEVENTV_SCRIPT);
+        let sv_url = CefString::from("swarm://seventv.js");
+        frame.execute_java_script(Some(&sv_cs), Some(&sv_url), 0);
+    }
+    if is_tw_player && enable_adblock && enable_tw_ad {
+        let tw_cs = CefString::from(privacy::TWITCH_ADBLOCK_SCRIPT);
+        let tw_url = CefString::from("swarm://tw_adblock.js");
+        frame.execute_java_script(Some(&tw_cs), Some(&tw_url), 0);
     }
 }
 
@@ -1905,12 +2176,15 @@ wrap_life_span_handler! {
                 return 0;
             }
 
-            if let Ok(engine) = self.rt.adblock.lock() {
-                if engine.is_enabled()
-                    && !engine.is_whitelisted(&source)
-                    && engine.should_block(&target, &source, "document")
-                {
-                    return 1;
+            if !self.is_chrome && adblock_engine::is_enabled_fast() {
+                if let Ok(engine) = self.rt.adblock.lock() {
+                    if engine.is_enabled()
+                        && (!adblock_engine::has_whitelist_fast() || !engine.is_whitelisted(&source))
+                        && engine.should_block(&target, &source, "document")
+                    {
+                        stats::inc_ads_blocked();
+                        return 1;
+                    }
                 }
             }
             if !self.is_chrome && (target.starts_with("http://") || target.starts_with("https://")) {
@@ -2039,7 +2313,10 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            log_startup("CEF context initialized — creating Swarm v0.5.1 multi-tab host");
+            log_startup(&format!(
+                "CEF context initialized — creating Swarm v{} multi-tab host",
+                env!("CARGO_PKG_VERSION")
+            ));
             let (show_bm, restore_sess, port, token) = self
                 .rt
                 .app_state
@@ -2185,7 +2462,10 @@ fn main() {
         std::process::exit(ret);
     }
 
-    log_startup("v0.5.1 main() browser process entered — initializing Swarm");
+    log_startup(&format!(
+        "v{} main() browser process entered — initializing Swarm",
+        env!("CARGO_PKG_VERSION")
+    ));
 
     let user_settings = load_settings();
     let auto_check_updates = user_settings.auto_check_updates;
@@ -2253,32 +2533,37 @@ fn main() {
     if let Ok(raw_inst) = std::fs::read_to_string(&inst_file) {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw_inst) {
             if let (Some(p), Some(tok)) = (v.get("port").and_then(|x| x.as_u64()), v.get("token").and_then(|x| x.as_str())) {
-                let port_u16 = p as u16;
-                let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port_u16));
-                if std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(80)).is_ok() {
-                    let agent = ureq::AgentBuilder::new()
-                        .timeout(std::time::Duration::from_millis(500))
-                        .build();
-                    let focus_url = format!("http://127.0.0.1:{p}/api/window/focus?token={tok}");
-                    if agent.post(&focus_url).send_string("{}").is_ok() {
-                        if let Some(ref open_u) = cli_url {
-                            let new_tab_url = format!("http://127.0.0.1:{p}/api/tabs/new?token={tok}");
-                            let body = serde_json::json!({ "url": open_u, "activate": true }).to_string();
-                            let _ = agent
-                                .post(&new_tab_url)
-                                .set("Content-Type", "application/json")
-                                .send_string(&body);
-                        }
-                        std::process::exit(0);
-                    }
-                } else {
+                if p == 0 || p > u16::MAX as u64 {
                     let _ = std::fs::remove_file(&inst_file);
+                } else {
+                    let port_u16 = p as u16;
+                    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port_u16));
+                    if std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(80)).is_ok() {
+                        let agent = ureq::AgentBuilder::new()
+                            .timeout(std::time::Duration::from_millis(500))
+                            .build();
+                        let focus_url = format!("http://127.0.0.1:{p}/api/window/focus?token={tok}");
+                        if agent.post(&focus_url).send_string("{}").is_ok() {
+                            if let Some(ref open_u) = cli_url {
+                                let new_tab_url = format!("http://127.0.0.1:{p}/api/tabs/new?token={tok}");
+                                let body = serde_json::json!({ "url": open_u, "activate": true }).to_string();
+                                let _ = agent
+                                    .post(&new_tab_url)
+                                    .set("Content-Type", "application/json")
+                                    .send_string(&body);
+                            }
+                            std::process::exit(0);
+                        }
+                    } else {
+                        let _ = std::fs::remove_file(&inst_file);
+                    }
                 }
             }
         }
     }
 
     let api_port = local_api::start_local_api(app_state.clone());
+    start_persistence_worker(app_state.clone());
     stats::start_ram_monitor();
     {
         let sweeper_state = app_state.clone();
@@ -2402,6 +2687,7 @@ fn main() {
 
     log_startup("CEF initialize() succeeded — entering message loop");
     run_message_loop();
+    flush_persistence(&app_state);
     shutdown();
     let _ = std::fs::remove_file(data_dir().join("running_instance.json"));
     log_startup("Swarm shut down cleanly");

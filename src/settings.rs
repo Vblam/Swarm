@@ -160,12 +160,32 @@ impl Default for BrowserSettings {
 }
 
 pub fn data_dir() -> PathBuf {
-    let base = dirs::config_dir()
-        .or_else(dirs::data_local_dir)
-        .unwrap_or_else(|| PathBuf::from("."));
-    let dir = base.join("SwarmBrowser");
-    let _ = fs::create_dir_all(&dir);
-    dir
+    use std::sync::OnceLock;
+    static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+    DATA_DIR
+        .get_or_init(|| {
+            let base = dirs::config_dir()
+                .or_else(dirs::data_local_dir)
+                .unwrap_or_else(|| PathBuf::from("."));
+            let dir = base.join("SwarmBrowser");
+            let _ = fs::create_dir_all(&dir);
+            dir
+        })
+        .clone()
+}
+
+pub fn atomic_write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension(format!(
+        "{}.tmp",
+        path.extension().and_then(|e| e.to_str()).unwrap_or("dat")
+    ));
+    if fs::write(&tmp, bytes).is_ok() {
+        if fs::rename(&tmp, path).is_ok() {
+            return Ok(());
+        }
+        let _ = fs::remove_file(&tmp);
+    }
+    fs::write(path, bytes)
 }
 
 pub fn settings_path() -> PathBuf {
@@ -230,7 +250,7 @@ pub fn load_settings() -> BrowserSettings {
 
 pub fn save_settings(settings: &BrowserSettings) -> Result<(), String> {
     let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    fs::write(settings_path(), json).map_err(|e| e.to_string())
+    atomic_write(&settings_path(), json.as_bytes()).map_err(|e| e.to_string())
 }
 
 pub fn resolve_input_to_url(raw: &str, search_engine: &str) -> String {

@@ -686,61 +686,76 @@ function renderBookmarksBar(show, bookmarks) {{
   }});
 }}
 
+let lastThemeSig = "";
+let lastShieldSig = "";
+let lastRamSig = "";
+let lastGmSig = "";
+let lastZoomVal = -1;
+let lastVolUiSig = "";
+let lastActiveDls = 0;
+let lastUpdSig = "";
+const tabNodeMap = new Map();
+
 function renderTabs(data) {{
   activeTabId = data.active_id || 0;
   const tabs = data.tabs || [];
 
   const th = data.theme || 'juicer';
   const ct = data.custom_theme || {{}};
-  const bgLayer = document.getElementById('themeBgLayer');
-  const bgScrim = document.getElementById('themeBgScrim');
-  document.body.classList.toggle('theme-juicer', th === 'juicer');
-  document.body.classList.toggle('theme-custom', th === 'custom');
-  if (th === 'custom') {{
-    document.documentElement.style.setProperty('--accent', ct.accent || '#9146ff');
-    document.documentElement.style.setProperty('--kick', ct.accent2 || '#53fc18');
-    document.documentElement.style.setProperty('--bar', ct.bar || '#100d1d');
-    document.documentElement.style.setProperty('--bg', ct.bg || '#07060d');
-    document.documentElement.style.setProperty('--text', ct.text || '#f3f4f6');
-    const bgSrc = ct.bg_url === 'local'
-      ? `${{API}}/assets/theme_bg?token=${{encodeURIComponent(TOKEN)}}&v=${{ct.bg_version || 0}}`
-      : (ct.bg_url || '');
-    if (bgLayer && bgScrim && bgSrc) {{
-      const nextBg = `url("${{bgSrc}}")`;
-      if (bgLayer.dataset.src !== nextBg) {{
-        bgLayer.style.backgroundImage = nextBg;
-        bgLayer.dataset.src = nextBg;
+  const themeSig = JSON.stringify([th, ct]);
+  if (themeSig !== lastThemeSig) {{
+    lastThemeSig = themeSig;
+    const bgLayer = document.getElementById('themeBgLayer');
+    const bgScrim = document.getElementById('themeBgScrim');
+    document.body.classList.toggle('theme-juicer', th === 'juicer');
+    document.body.classList.toggle('theme-custom', th === 'custom');
+    if (th === 'custom') {{
+      document.documentElement.style.setProperty('--accent', ct.accent || '#9146ff');
+      document.documentElement.style.setProperty('--kick', ct.accent2 || '#53fc18');
+      document.documentElement.style.setProperty('--bar', ct.bar || '#100d1d');
+      document.documentElement.style.setProperty('--bg', ct.bg || '#07060d');
+      document.documentElement.style.setProperty('--text', ct.text || '#f3f4f6');
+      const rawBg = ct.bg_url === 'local'
+        ? `${{API}}/assets/theme_bg?token=${{encodeURIComponent(TOKEN)}}&v=${{ct.bg_version || 0}}`
+        : (ct.bg_url || '');
+      const bgSrc = rawBg.replace(/["'()\\]/g, '');
+      if (bgLayer && bgScrim && bgSrc) {{
+        const nextBg = `url("${{bgSrc}}")`;
+        if (bgLayer.dataset.src !== nextBg) {{
+          bgLayer.style.backgroundImage = nextBg;
+          bgLayer.dataset.src = nextBg;
+        }}
+        bgLayer.style.filter = ct.bg_blur > 0 ? `blur(${{ct.bg_blur}}px)` : 'none';
+        bgLayer.style.display = 'block';
+        const op = Math.min(100, Math.max(0, ct.bg_opacity ?? 40)) / 100;
+        bgScrim.style.background = `rgba(7,6,13,${{op.toFixed(2)}})`;
+        bgScrim.style.display = 'block';
+      }} else if (bgLayer && bgScrim) {{
+        bgLayer.style.display = 'none';
+        bgLayer.dataset.src = '';
+        bgScrim.style.display = 'none';
       }}
-      bgLayer.style.filter = ct.bg_blur > 0 ? `blur(${{ct.bg_blur}}px)` : 'none';
-      bgLayer.style.display = 'block';
-      const op = Math.min(100, Math.max(0, ct.bg_opacity ?? 40)) / 100;
-      bgScrim.style.background = `rgba(7,6,13,${{op.toFixed(2)}})`;
-      bgScrim.style.display = 'block';
-    }} else if (bgLayer && bgScrim) {{
-      bgLayer.style.display = 'none';
-      bgLayer.dataset.src = '';
-      bgScrim.style.display = 'none';
-    }}
-  }} else {{
-    if (bgLayer && bgScrim) {{
-      bgLayer.style.display = 'none';
-      bgLayer.dataset.src = '';
-      bgScrim.style.display = 'none';
-    }}
-    document.documentElement.style.setProperty('--kick', '#53fc18');
-    document.documentElement.style.setProperty('--text', '#f3f4f6');
-    if (THEME_ACCENTS[th]) {{
-      document.documentElement.style.setProperty('--accent', THEME_ACCENTS[th]);
-    }}
-    if (th === 'juicer') {{
-      document.documentElement.style.setProperty('--bg', '#07060d');
-      document.documentElement.style.setProperty('--bar', '#100d1d');
-    }} else if (th === 'oled') {{
-      document.documentElement.style.setProperty('--bg', '#000000');
-      document.documentElement.style.setProperty('--bar', '#09090b');
     }} else {{
-      document.documentElement.style.setProperty('--bg', '#0b0e14');
-      document.documentElement.style.setProperty('--bar', '#111622');
+      if (bgLayer && bgScrim) {{
+        bgLayer.style.display = 'none';
+        bgLayer.dataset.src = '';
+        bgScrim.style.display = 'none';
+      }}
+      document.documentElement.style.setProperty('--kick', '#53fc18');
+      document.documentElement.style.setProperty('--text', '#f3f4f6');
+      if (THEME_ACCENTS[th]) {{
+        document.documentElement.style.setProperty('--accent', THEME_ACCENTS[th]);
+      }}
+      if (th === 'juicer') {{
+        document.documentElement.style.setProperty('--bg', '#07060d');
+        document.documentElement.style.setProperty('--bar', '#100d1d');
+      }} else if (th === 'oled') {{
+        document.documentElement.style.setProperty('--bg', '#000000');
+        document.documentElement.style.setProperty('--bar', '#09090b');
+      }} else {{
+        document.documentElement.style.setProperty('--bg', '#0b0e14');
+        document.documentElement.style.setProperty('--bar', '#111622');
+      }}
     }}
   }}
 
@@ -751,94 +766,129 @@ function renderTabs(data) {{
     lastTabsSig = sig;
     const row = document.getElementById('tabsRow');
     const newBtn = document.getElementById('newTabBtn');
-    row.querySelectorAll('.tab').forEach(el => el.remove());
+    const aliveIds = new Set();
 
     tabs.forEach(t => {{
-      const el = document.createElement('div');
-      el.className = 'tab' + (t.id === activeTabId ? ' active' : '') + (t.pinned ? ' pinned' : '') + (t.sleeping ? ' sleeping' : '');
-      el.title = (t.sleeping ? '💤 Sleeping (0 MB) — ' : '') + (t.pinned ? '📌 ' : '') + (t.title || t.url);
-      el.draggable = true;
-      el.ondragstart = (e) => {{ draggedTabId = t.id; e.dataTransfer.effectAllowed = 'move'; }};
-      el.ondragover = (e) => {{ e.preventDefault(); el.classList.add('drag-over'); }};
-      el.ondragleave = () => el.classList.remove('drag-over');
-      el.ondrop = (e) => {{
-        e.preventDefault();
-        el.classList.remove('drag-over');
-        if (draggedTabId && draggedTabId !== t.id) {{
-          api('POST', '/api/tabs/reorder', {{ from_id: draggedTabId, to_id: t.id }}).then(refresh);
-        }}
-        draggedTabId = 0;
-      }};
-      el.oncontextmenu = (e) => {{
-        e.preventDefault();
-        openTabMenu(t, e.clientX, e.clientY);
-      }};
-      el.onclick = () => {{ playSfx('switch'); api('POST', '/api/tabs/switch', {{ id: t.id }}).then(refresh); }};
-      el.onmousedown = (e) => {{
-        if (e.button === 1) {{
+      aliveIds.add(t.id);
+      let entry = tabNodeMap.get(t.id);
+      if (!entry) {{
+        const el = document.createElement('div');
+        el.draggable = true;
+        el.ondragstart = (e) => {{ draggedTabId = entry.tab.id; e.dataTransfer.effectAllowed = 'move'; }};
+        el.ondragover = (e) => {{ e.preventDefault(); el.classList.add('drag-over'); }};
+        el.ondragleave = () => el.classList.remove('drag-over');
+        el.ondrop = (e) => {{
           e.preventDefault();
-          e.stopPropagation();
-        }}
-      }};
-      el.onauxclick = (e) => {{
-        if (e.button === 1) {{
-          e.preventDefault();
-          e.stopPropagation();
-          if (window.__swarmClosingTabs && window.__swarmClosingTabs.has(t.id)) return;
-          if (!window.__swarmClosingTabs) window.__swarmClosingTabs = new Set();
-          window.__swarmClosingTabs.add(t.id);
-          setTimeout(() => window.__swarmClosingTabs && window.__swarmClosingTabs.delete(t.id), 1200);
-          playSfx('close'); api('POST', '/api/tabs/close', {{ id: t.id }}).then(refresh);
-        }}
-      }};
-
-      const fav = faviconFor(t.url);
-      if (fav) {{
-        const img = document.createElement('img');
-        img.className = 'tab-fav';
-        img.src = fav;
-        img.onerror = () => {{
-          const dot = document.createElement('span');
-          dot.className = 'tab-dot';
-          img.replaceWith(dot);
+          el.classList.remove('drag-over');
+          if (draggedTabId && draggedTabId !== entry.tab.id) {{
+            api('POST', '/api/tabs/reorder', {{ from_id: draggedTabId, to_id: entry.tab.id }}).then(refresh);
+          }}
+          draggedTabId = 0;
         }};
-        el.appendChild(img);
-      }} else {{
+        el.oncontextmenu = (e) => {{
+          e.preventDefault();
+          openTabMenu(entry.tab, e.clientX, e.clientY);
+        }};
+        el.onclick = () => {{ playSfx('switch'); api('POST', '/api/tabs/switch', {{ id: entry.tab.id }}).then(refresh); }};
+        el.onmousedown = (e) => {{
+          if (e.button === 1) {{
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+        }};
+        el.onauxclick = (e) => {{
+          if (e.button === 1) {{
+            e.preventDefault();
+            e.stopPropagation();
+            const tid = entry.tab.id;
+            if (window.__swarmClosingTabs && window.__swarmClosingTabs.has(tid)) return;
+            if (!window.__swarmClosingTabs) window.__swarmClosingTabs = new Set();
+            window.__swarmClosingTabs.add(tid);
+            setTimeout(() => window.__swarmClosingTabs && window.__swarmClosingTabs.delete(tid), 1200);
+            playSfx('close'); api('POST', '/api/tabs/close', {{ id: tid }}).then(refresh);
+          }}
+        }};
+
         const dot = document.createElement('span');
         dot.className = 'tab-dot';
-        el.appendChild(dot);
-      }}
 
-      const title = document.createElement('span');
-      title.className = 'tab-title';
-      title.textContent = (t.sleeping ? '💤 ' : '') + (t.title || 'New Tab');
+        const title = document.createElement('span');
+        title.className = 'tab-title';
 
-      el.append(title);
-
-      if (t.has_audio || t.muted) {{
         const mute = document.createElement('button');
-        mute.className = 'tab-mini' + (t.muted ? ' muted' : '');
-        mute.textContent = t.muted ? '🔇' : '🔊';
-        mute.title = t.muted ? 'Unmute tab' : 'Mute tab';
+        mute.className = 'tab-mini';
+        mute.style.display = 'none';
         mute.onclick = (e) => {{
           e.stopPropagation();
-          api('POST', '/api/tabs/mute', {{ id: t.id }}).then(refresh);
+          api('POST', '/api/tabs/mute', {{ id: entry.tab.id }}).then(refresh);
         }};
-        el.append(mute);
+
+        const close = document.createElement('button');
+        close.className = 'tab-mini close';
+        close.textContent = '×';
+        close.title = 'Close tab (Ctrl+W)';
+        close.onclick = (e) => {{
+          e.stopPropagation();
+          playSfx('close'); api('POST', '/api/tabs/close', {{ id: entry.tab.id }}).then(refresh);
+        }};
+
+        el.append(dot, title, mute, close);
+        entry = {{ el, iconEl: dot, favUrl: '', titleEl: title, muteEl: mute, tab: t }};
+        tabNodeMap.set(t.id, entry);
       }}
 
-      const close = document.createElement('button');
-      close.className = 'tab-mini close';
-      close.textContent = '×';
-      close.title = 'Close tab (Ctrl+W)';
-      close.onclick = (e) => {{
-        e.stopPropagation();
-        playSfx('close'); api('POST', '/api/tabs/close', {{ id: t.id }}).then(refresh);
-      }};
+      entry.tab = t;
+      entry.el.className = 'tab' + (t.id === activeTabId ? ' active' : '') + (t.pinned ? ' pinned' : '') + (t.sleeping ? ' sleeping' : '');
+      entry.el.title = (t.sleeping ? '💤 Sleeping (0 MB) — ' : '') + (t.pinned ? '📌 ' : '') + (t.title || t.url);
 
-      el.append(close);
-      row.insertBefore(el, newBtn);
+      const fav = faviconFor(t.url) || '';
+      if (fav !== entry.favUrl) {{
+        entry.favUrl = fav;
+        if (fav) {{
+          const img = document.createElement('img');
+          img.className = 'tab-fav';
+          img.src = fav;
+          img.onerror = () => {{
+            if (entry.favUrl === fav) {{
+              const dot = document.createElement('span');
+              dot.className = 'tab-dot';
+              if (entry.iconEl.parentNode) entry.iconEl.replaceWith(dot);
+              entry.iconEl = dot;
+            }}
+          }};
+          entry.iconEl.replaceWith(img);
+          entry.iconEl = img;
+        }} else if (entry.iconEl.tagName !== 'SPAN') {{
+          const dot = document.createElement('span');
+          dot.className = 'tab-dot';
+          entry.iconEl.replaceWith(dot);
+          entry.iconEl = dot;
+        }}
+      }}
+
+      const nextTitle = (t.sleeping ? '💤 ' : '') + (t.title || 'New Tab');
+      if (entry.titleEl.textContent !== nextTitle) {{
+        entry.titleEl.textContent = nextTitle;
+      }}
+
+      if (t.has_audio || t.muted) {{
+        entry.muteEl.style.display = 'flex';
+        entry.muteEl.className = 'tab-mini' + (t.muted ? ' muted' : '');
+        entry.muteEl.textContent = t.muted ? '🔇' : '🔊';
+        entry.muteEl.title = t.muted ? 'Unmute tab' : 'Mute tab';
+      }} else {{
+        entry.muteEl.style.display = 'none';
+      }}
+
+      row.insertBefore(entry.el, newBtn);
     }});
+
+    for (const [id, entry] of tabNodeMap.entries()) {{
+      if (!aliveIds.has(id)) {{
+        entry.el.remove();
+        tabNodeMap.delete(id);
+      }}
+    }}
   }}
 
   const active = tabs.find(t => t.id === activeTabId);
@@ -855,39 +905,55 @@ function renderTabs(data) {{
     document.getElementById('fwdBtn').classList.toggle('dim', !active.can_go_forward);
   }}
 
-  const shieldBtn = document.getElementById('shieldBtn');
   const on = !!data.shields_enabled;
   const blocked = data.ads_blocked || 0;
-  shieldBtn.textContent = on ? (blocked > 0 ? `🛡 ${{blocked}}` : '🛡 ON') : '🛡 OFF';
-  shieldBtn.className = 'btn ' + (on ? 'shield-on' : 'shield-off');
-
-  const zoomPill = document.getElementById('zoomPill');
-  if (zoomPill) {{
-    const z = data.active_zoom || 100;
-    zoomPill.textContent = `${{z}}%`;
-    zoomPill.classList.toggle('show', z !== 100);
+  const shieldSig = `${{on ? 1 : 0}}:${{blocked}}`;
+  if (shieldSig !== lastShieldSig) {{
+    lastShieldSig = shieldSig;
+    const shieldBtn = document.getElementById('shieldBtn');
+    shieldBtn.textContent = on ? (blocked > 0 ? `🛡 ${{blocked}}` : '🛡 ON') : '🛡 OFF';
+    shieldBtn.className = 'btn ' + (on ? 'shield-on' : 'shield-off');
   }}
 
-  const gmBtn = document.getElementById('gameModeBtn');
-  if (gmBtn) {{
-    const gmOn = !!data.game_mode;
-    const sc = data.sleeping_count || 0;
-    gmBtn.className = 'btn' + (gmOn ? ' gm-on' : '');
-    gmBtn.title = gmOn
-      ? `Game Mode ON (${{sc}} sleeping tab${{sc === 1 ? '' : 's'}} · 2m auto-sleep)`
-      : `Game Mode: hibernate background tabs (${{sc}} sleeping)`;
+  const z = data.active_zoom || 100;
+  if (z !== lastZoomVal) {{
+    lastZoomVal = z;
+    const zoomPill = document.getElementById('zoomPill');
+    if (zoomPill) {{
+      zoomPill.textContent = `${{z}}%`;
+      zoomPill.classList.toggle('show', z !== 100);
+    }}
   }}
 
-  const ramPill = document.getElementById('ramPill');
+  const gmOn = !!data.game_mode;
+  const sc = data.sleeping_count || 0;
+  const gmSig = `${{gmOn ? 1 : 0}}:${{sc}}`;
+  if (gmSig !== lastGmSig) {{
+    lastGmSig = gmSig;
+    const gmBtn = document.getElementById('gameModeBtn');
+    if (gmBtn) {{
+      gmBtn.className = 'btn' + (gmOn ? ' gm-on' : '');
+      gmBtn.title = gmOn
+        ? `Game Mode ON (${{sc}} sleeping tab${{sc === 1 ? '' : 's'}} · 2m auto-sleep)`
+        : `Game Mode: hibernate background tabs (${{sc}} sleeping)`;
+    }}
+  }}
+
   if (data.ui_sounds) uiSoundsCfg = data.ui_sounds;
   const ramMb = data.ram_mb || 0;
-  ramPill.textContent = ramMb > 0 ? `⚡ ${{ramMb}} MB` : '⚡ GPU';
-  ramPill.className = 'btn hud-pill' + (ramMb > 1800 ? ' ram-hot' : (ramMb > 1100 ? ' ram-warn' : ''));
+  const ramSig = String(ramMb);
+  if (ramSig !== lastRamSig) {{
+    lastRamSig = ramSig;
+    const ramPill = document.getElementById('ramPill');
+    ramPill.textContent = ramMb > 0 ? `⚡ ${{ramMb}} MB` : '⚡ GPU';
+    ramPill.className = 'btn hud-pill' + (ramMb > 1800 ? ' ram-hot' : (ramMb > 1100 ? ' ram-warn' : ''));
+  }}
 
   const dlBtn = document.getElementById('dlBtn');
   const dlLabel = document.getElementById('dlLabel');
   const dlBarFill = document.getElementById('dlBarFill');
   const activeDls = data.active_downloads || 0;
+  lastActiveDls = activeDls;
   const dlProg = typeof data.download_progress === 'number' ? data.download_progress : -1;
   const dlDone = data.download_done_count || 0;
 
@@ -897,7 +963,7 @@ function renderTabs(data) {{
     if (dlDoneTimer) clearTimeout(dlDoneTimer);
     dlDoneTimer = setTimeout(() => {{
       dlBtn.classList.remove('dl-done');
-      if ((data.active_downloads || 0) === 0) dlLabel.textContent = '↓';
+      if (lastActiveDls === 0) dlLabel.textContent = '↓';
     }}, 3500);
   }}
   lastDlDoneCount = dlDone;
@@ -942,12 +1008,16 @@ function renderTabs(data) {{
     }}
   }}
 
-  const updBtn = document.getElementById('updBtn');
-  if (data.has_update) {{
-    updBtn.style.display = 'inline-flex';
-    updBtn.textContent = data.update_version ? `v${{data.update_version}}` : 'Update';
-  }} else {{
-    updBtn.style.display = 'none';
+  const updSig = `${{data.has_update ? 1 : 0}}:${{data.update_version || ''}}`;
+  if (updSig !== lastUpdSig) {{
+    lastUpdSig = updSig;
+    const updBtn = document.getElementById('updBtn');
+    if (data.has_update) {{
+      updBtn.style.display = 'inline-flex';
+      updBtn.textContent = data.update_version ? `v${{data.update_version}}` : 'Update';
+    }} else {{
+      updBtn.style.display = 'none';
+    }}
   }}
 
   const darkBtn = document.getElementById('darkBtn');
@@ -955,17 +1025,21 @@ function renderTabs(data) {{
 
   const vol = typeof data.active_volume === 'number' ? data.active_volume : 100;
   const spd = typeof data.active_speed === 'number' ? data.active_speed : 1.0;
-  const volBtn = document.getElementById('volBtn');
-  if (spd !== 1.0) {{
-    volBtn.textContent = `⚡ ${{spd}}x`;
-  }} else {{
-    volBtn.textContent = vol > 100 ? `🔊 ${{vol}}%` : (vol === 0 ? '🔇' : '🔊');
+  const volUiSig = `${{vol}}:${{spd}}`;
+  if (volUiSig !== lastVolUiSig) {{
+    lastVolUiSig = volUiSig;
+    const volBtn = document.getElementById('volBtn');
+    if (spd !== 1.0) {{
+      volBtn.textContent = `⚡ ${{spd}}x`;
+    }} else {{
+      volBtn.textContent = vol > 100 ? `🔊 ${{vol}}%` : (vol === 0 ? '🔇' : '🔊');
+    }}
+    volBtn.classList.toggle('active-accent', vol > 100 || spd !== 1.0);
+    document.getElementById('speedVal').textContent = `${{spd}}x`;
+    document.querySelectorAll('.speed-chip').forEach(ch => {{
+      ch.classList.toggle('active', Math.abs(Number(ch.dataset.s) - spd) < 0.01);
+    }});
   }}
-  volBtn.classList.toggle('active-accent', vol > 100 || spd !== 1.0);
-  document.getElementById('speedVal').textContent = `${{spd}}x`;
-  document.querySelectorAll('.speed-chip').forEach(ch => {{
-    ch.classList.toggle('active', Math.abs(Number(ch.dataset.s) - spd) < 0.01);
-  }});
   if (!document.getElementById('volPop').classList.contains('show')) {{
     document.getElementById('volSlider').value = vol;
     document.getElementById('volVal').textContent = `${{vol}}%`;
@@ -1197,14 +1271,21 @@ let suggestions = [];
 let sugIdx = -1;
 let overlayOpen = 0;
 
+let overlayRafId = 0;
+
 function setOverlay(extraPx, targetEl) {{
   const px = Math.max(0, Math.min(340, Math.round(extraPx || 0)));
   overlayOpen = px;
+  if (overlayRafId) {{
+    cancelAnimationFrame(overlayRafId);
+    overlayRafId = 0;
+  }}
   if (px <= 0) {{
     api('POST', '/api/chrome/overlay', {{ extra_height: 0 }}).catch(() => {{}});
     return;
   }}
-  requestAnimationFrame(() => {{
+  overlayRafId = requestAnimationFrame(() => {{
+    overlayRafId = 0;
     const el = targetEl || ['dlPop', 'volPop', 'tabMenu', 'cmdPop', 'suggestBox']
       .map(id => document.getElementById(id))
       .find(node => node && node.classList.contains('show'));
@@ -1241,7 +1322,7 @@ function renderSuggestions() {{
   const box = document.getElementById('suggestBox');
   if (!suggestions.length) {{
     box.classList.remove('show');
-    if (!document.getElementById('volPop').classList.contains('show')) setOverlay(0);
+    if (!document.getElementById('volPop').classList.contains('show') && !document.getElementById('dlPop').classList.contains('show') && !document.getElementById('cmdPop').classList.contains('show')) setOverlay(0);
     return;
   }}
   box.innerHTML = '';
@@ -1274,14 +1355,16 @@ function renderSuggestions() {{
     box.appendChild(row);
   }});
   box.classList.add('show');
-  setOverlay(suggestions.length * 32 + 18);
+  setOverlay(suggestions.length * 32 + 18, box);
 }}
 
 let sugTimer = null;
+let sugSeq = 0;
 const addrEl = document.getElementById('addrInput');
 addrEl.addEventListener('input', () => {{
   const q = addrEl.value.trim();
   clearTimeout(sugTimer);
+  const mySeq = ++sugSeq;
   if (!q) {{
     suggestions = [];
     sugIdx = -1;
@@ -1291,6 +1374,7 @@ addrEl.addEventListener('input', () => {{
   sugTimer = setTimeout(async () => {{
     try {{
       const r = await api('POST', '/api/suggest', {{ q }});
+      if (mySeq !== sugSeq) return;
       suggestions = r.suggestions || [];
       sugIdx = -1;
       renderSuggestions();
@@ -1322,7 +1406,14 @@ addrEl.addEventListener('keydown', (e) => {{
 
 addrEl.addEventListener('blur', () => {{
   setTimeout(() => {{
-    if (!document.getElementById('volPop').classList.contains('show')) closeOverlays();
+    const sugBox = document.getElementById('suggestBox');
+    if (sugBox.classList.contains('show')) {{
+      sugBox.classList.remove('show');
+      suggestions = [];
+      sugIdx = -1;
+      const anyOther = ['volPop', 'dlPop', 'cmdPop', 'tabMenu'].some(id => document.getElementById(id).classList.contains('show'));
+      if (!anyOther) setOverlay(0);
+    }}
   }}, 120);
 }});
 
@@ -1351,15 +1442,32 @@ document.getElementById('volBtn').onclick = (e) => {{
 }};
 
 const volSlider = document.getElementById('volSlider');
-const applyVol = (v) => {{
+let volTimer = null;
+let pendingVol = null;
+const flushVol = () => {{
+  volTimer = null;
+  if (pendingVol === null) return;
+  const pct = pendingVol;
+  pendingVol = null;
+  api('POST', '/api/tabs/volume', {{ percent: pct }}).catch(() => {{}});
+}};
+const applyVol = (v, immediate) => {{
   const pct = Math.max(0, Math.min(300, Number(v) || 100));
   volSlider.value = pct;
   document.getElementById('volVal').textContent = `${{pct}}%`;
-  api('POST', '/api/tabs/volume', {{ percent: pct }}).then(refresh);
+  pendingVol = pct;
+  if (immediate) {{
+    if (volTimer) {{ clearTimeout(volTimer); volTimer = null; }}
+    flushVol();
+    setTimeout(refresh, 100);
+  }} else if (!volTimer) {{
+    volTimer = setTimeout(flushVol, 45);
+  }}
 }};
-volSlider.oninput = () => applyVol(volSlider.value);
+volSlider.oninput = () => applyVol(volSlider.value, false);
+volSlider.onchange = () => applyVol(volSlider.value, true);
 document.querySelectorAll('.vol-chip').forEach(btn => {{
-  btn.onclick = () => applyVol(btn.dataset.v);
+  btn.onclick = () => applyVol(btn.dataset.v, true);
 }});
 
 document.addEventListener('click', (e) => {{
@@ -1479,7 +1587,7 @@ function buildCmdPool() {{
   pool.push(
     {{ label: 'Watch xQc on Twitch', kind: 'Juicer', run: () => api('POST', '/api/tabs/new', {{ url: 'https://www.twitch.tv/xqc', activate: true }}) }},
     {{ label: 'Watch xQc on Kick', kind: 'Juicer', run: () => api('POST', '/api/tabs/new', {{ url: 'https://kick.com/xqc', activate: true }}) }},
-    {{ label: 'Toggle Force Dark Mode', kind: 'Action', run: () => api('POST', '/api/tabs/dark', {{}}) }},
+    {{ label: 'Toggle Force Dark Mode', kind: 'Action', run: () => api('POST', '/api/tabs/dark_mode', {{}}) }},
     {{ label: 'Toggle Swarm Shields', kind: 'Action', run: () => api('POST', '/api/adblock/toggle', {{}}) }},
     {{ label: 'Picture-in-Picture Video', kind: 'Action', run: () => api('POST', '/api/tabs/nav', {{ action: 'pip' }}) }},
     {{ label: 'Open Downloads', kind: 'Action', run: () => api('POST', '/api/tabs/nav', {{ action: 'downloads' }}) }},
@@ -1510,7 +1618,7 @@ function renderCmdList() {{
     row.onclick = () => {{ closeOverlays(); item.run(); setTimeout(refresh, 120); }};
     list.appendChild(row);
   }});
-  setOverlay(Math.min(315, cmdItems.length * 32 + 72));
+  setOverlay(Math.min(315, cmdItems.length * 32 + 72), document.getElementById('cmdPop'));
 }}
 
 window.__swarmOpenCmd = () => {{
@@ -1532,7 +1640,7 @@ document.getElementById('cmdInput').addEventListener('keydown', (e) => {{
   else if (e.key === 'Enter' && cmdItems[cmdIdx]) {{ e.preventDefault(); const fn = cmdItems[cmdIdx].run; closeOverlays(); fn(); setTimeout(refresh, 120); }}
 }});
 
-document.addEventListener('click', (e) => {{ if (e.target && e.target.closest && e.target.closest('.nav-btn, .pill, .bm-item')) playSfx('click'); }}, true);
+document.addEventListener('click', (e) => {{ if (e.target && e.target.closest && e.target.closest('.btn, .hud-pill, .bm-chip')) playSfx('click'); }}, true);
 document.addEventListener('keydown', (e) => {{
   if (!e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Enter')) {{
     const t = e.target;

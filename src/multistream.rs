@@ -500,10 +500,12 @@ if (chatResizer) {{
       document.body.classList.remove('resizing');
       chatResizer.removeEventListener('pointermove', onMove);
       chatResizer.removeEventListener('pointerup', onUp);
+      chatResizer.removeEventListener('pointercancel', onUp);
       try {{ localStorage.setItem('swarm_multi_chat_w', String(parseInt(chatCol.style.width, 10) || 340)); }} catch (_) {{}}
     }};
     chatResizer.addEventListener('pointermove', onMove);
     chatResizer.addEventListener('pointerup', onUp);
+    chatResizer.addEventListener('pointercancel', onUp);
   }});
 }}
 

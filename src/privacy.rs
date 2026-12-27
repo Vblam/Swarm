@@ -28,23 +28,28 @@ pub fn strip_tracking_url(raw: &str) -> String {
     if !raw.starts_with("http://") && !raw.starts_with("https://") {
         return raw.to_string();
     }
+    if !raw.contains('?') {
+        return raw.to_string();
+    }
     let Ok(mut parsed) = Url::parse(raw) else {
         return raw.to_string();
     };
     if parsed.query().is_none() {
         return raw.to_string();
     }
-    let kept: Vec<(String, String)> = parsed
-        .query_pairs()
-        .filter(|(k, _)| {
-            let kl = k.to_lowercase();
-            !kl.starts_with("utm_") && !TRACKING_PARAMS.contains(&kl.as_str())
-        })
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
-
-    let orig_count = parsed.query_pairs().count();
-    if kept.len() == orig_count {
+    let mut dropped = false;
+    let mut kept: Vec<(String, String)> = Vec::new();
+    for (k, v) in parsed.query_pairs() {
+        let kb = k.as_bytes();
+        let is_utm = kb.len() >= 4 && kb[..4].eq_ignore_ascii_case(b"utm_");
+        let is_tracked = is_utm || TRACKING_PARAMS.iter().any(|p| p.eq_ignore_ascii_case(&k));
+        if is_tracked {
+            dropped = true;
+        } else {
+            kept.push((k.into_owned(), v.into_owned()));
+        }
+    }
+    if !dropped {
         return raw.to_string();
     }
     if kept.is_empty() {
@@ -79,6 +84,9 @@ pub const SPONSORBLOCK_SCRIPT: &str = r#"(() => {
     el.__t = setTimeout(() => { el.style.opacity = '0'; }, 2200);
   };
 
+  let lastHref = '';
+  let cachedVideo = null;
+
   const getVid = () => {
     try { return new URLSearchParams(location.search).get('v'); } catch (_) { return null; }
   };
@@ -98,13 +106,20 @@ pub const SPONSORBLOCK_SCRIPT: &str = r#"(() => {
   };
 
   const tick = () => {
-    const vid = getVid();
-    if (vid !== lastVid) {
-      lastVid = vid;
-      loadSegments(vid);
+    const href = location.href;
+    if (href !== lastHref) {
+      lastHref = href;
+      const vid = getVid();
+      if (vid !== lastVid) {
+        lastVid = vid;
+        loadSegments(vid);
+      }
     }
-    if (!vid || !segments.length) return;
-    const video = document.querySelector('video');
+    if (!lastVid || !segments.length) return;
+    if (!cachedVideo || !cachedVideo.isConnected) {
+      cachedVideo = document.querySelector('video');
+    }
+    const video = cachedVideo;
     if (!video || video.paused || !Number.isFinite(video.currentTime)) return;
     const t = video.currentTime;
     const now = Date.now();
@@ -122,7 +137,7 @@ pub const SPONSORBLOCK_SCRIPT: &str = r#"(() => {
   };
 
   setInterval(() => { if (!document.hidden) tick(); }, 600);
-  window.addEventListener('yt-navigate-finish', () => { lastVid = null; tick(); });
+  window.addEventListener('yt-navigate-finish', () => { lastHref = ''; lastVid = null; cachedVideo = null; tick(); });
 })();"#;
 
 pub const TWITCH_AUTOCLAIM_SCRIPT: &str = r#"(() => {
@@ -243,6 +258,7 @@ pub const YOUTUBE_ADBLOCK_SCRIPT: &str = r#"(() => {
     const origParse = JSON.parse;
     JSON.parse = function(text, reviver) {
       const res = origParse.call(this, text, reviver);
+      if (typeof text === 'string' && text.length < 200) return res;
       if (res && typeof res === 'object' && (res.adPlacements || res.playerAds || res.adSlots || res.playerResponse)) {
         pruneAds(res);
       }
@@ -256,16 +272,17 @@ pub const YOUTUBE_ADBLOCK_SCRIPT: &str = r#"(() => {
     window.fetch = async function(input, init) {
       const url = typeof input === 'string' ? input : (input && input.url) || '';
       const resp = await origFetch.apply(this, arguments);
-      if (url.includes('/youtubei/v1/player') || url.includes('/youtubei/v1/next')) {
+      if (resp && resp.ok && (url.includes('/youtubei/v1/player') || url.includes('/youtubei/v1/next'))) {
         try {
-          const clone = resp.clone();
-          const data = await clone.json();
+          const data = await resp.clone().json();
           pruneAds(data);
-          const body = JSON.stringify(data);
-          return new Response(body, {
+          const headers = new Headers(resp.headers);
+          headers.delete('content-length');
+          headers.delete('content-encoding');
+          return new Response(JSON.stringify(data), {
             status: resp.status,
             statusText: resp.statusText,
-            headers: resp.headers
+            headers
           });
         } catch (_) {}
       }
@@ -315,15 +332,16 @@ pub const YOUTUBE_ADBLOCK_SCRIPT: &str = r#"(() => {
   // 5. Silent fallback & auto-resume if YouTube ever forces a fallback ad
   let wasAd = false;
   let savedMuted = null;
+  const AD_SLOT_SEL = 'ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ad-slot-renderer, ytd-display-ad-renderer';
   const tick = () => {
-    injectCss();
-    // Collapse any empty homepage grid cells left by ad slots so real videos slide into place
+    if (!document.getElementById('__swarm_yt_adblock_css')) injectCss();
+    // Collapse only actual ad slots (O(ads) instead of scanning every video card on the page)
     if (location.pathname === '/' || location.pathname.startsWith('/feed')) {
-      document.querySelectorAll('ytd-rich-item-renderer').forEach(item => {
-        if (item.querySelector('ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ad-slot-renderer, ytd-display-ad-renderer')) {
-          item.remove();
-        }
-      });
+      const adNodes = document.querySelectorAll(AD_SLOT_SEL);
+      for (let i = 0; i < adNodes.length; i++) {
+        const card = adNodes[i].closest('ytd-rich-item-renderer');
+        if (card) card.remove();
+      }
     }
     const skipBtn = document.querySelector(
       '.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button'
@@ -332,12 +350,10 @@ pub const YOUTUBE_ADBLOCK_SCRIPT: &str = r#"(() => {
       try { skipBtn.click(); } catch (_) {}
     }
 
-    const player = document.querySelector('.html5-video-player');
-    const video = document.querySelector('video.html5-main-video');
-    if (!player || !video) return;
-
-    const adPlaying = player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting');
-    if (adPlaying) {
+    const adPlayer = document.querySelector('.html5-video-player.ad-showing, .html5-video-player.ad-interrupting');
+    if (adPlayer) {
+      const video = adPlayer.querySelector('video.html5-main-video') || document.querySelector('video.html5-main-video');
+      if (!video) return;
       wasAd = true;
       if (savedMuted === null) savedMuted = video.muted;
       video.muted = true;
@@ -346,11 +362,16 @@ pub const YOUTUBE_ADBLOCK_SCRIPT: &str = r#"(() => {
       }
       try { video.playbackRate = 16; } catch (_) {}
     } else if (wasAd) {
+      const video = document.querySelector('video.html5-main-video');
       wasAd = false;
-      if (savedMuted !== null) { video.muted = savedMuted; savedMuted = null; }
-      try { video.playbackRate = 1; } catch (_) {}
-      if (video.paused) {
-        try { video.play().catch(() => {}); } catch (_) {}
+      if (video) {
+        if (savedMuted !== null) { video.muted = savedMuted; savedMuted = null; }
+        try { video.playbackRate = 1; } catch (_) {}
+        if (video.paused) {
+          try { video.play().catch(() => {}); } catch (_) {}
+        }
+      } else {
+        savedMuted = null;
       }
     }
   };
@@ -367,10 +388,16 @@ pub const YOUTUBE_AUTO_QUALITY_SCRIPT: &str = r#"(() => {
 
   const ORDER = ['highres', 'hd2160', 'hd1440', 'hd1080', 'hd720', 'large', 'medium'];
   let appliedVid = null;
+  let lastHref = '';
+  let cachedVid = null;
 
   const applyBest = () => {
-    const vid = (() => { try { return new URLSearchParams(location.search).get('v'); } catch (_) { return null; } })();
-    if (!vid || vid === appliedVid) return;
+    const href = location.href;
+    if (href !== lastHref) {
+      lastHref = href;
+      try { cachedVid = new URLSearchParams(location.search).get('v'); } catch (_) { cachedVid = null; }
+    }
+    if (!cachedVid || cachedVid === appliedVid) return;
     const player = document.getElementById('movie_player');
     if (!player || typeof player.getAvailableQualityLevels !== 'function') return;
     const levels = player.getAvailableQualityLevels();
@@ -384,12 +411,12 @@ pub const YOUTUBE_AUTO_QUALITY_SCRIPT: &str = r#"(() => {
       if (typeof player.setPlaybackQuality === 'function') {
         player.setPlaybackQuality(best);
       }
-      appliedVid = vid;
+      appliedVid = cachedVid;
     } catch (_) {}
   };
 
   setInterval(() => { if (!document.hidden) applyBest(); }, 1500);
-  window.addEventListener('yt-navigate-finish', () => { appliedVid = null; setTimeout(applyBest, 400); });
+  window.addEventListener('yt-navigate-finish', () => { lastHref = ''; appliedVid = null; setTimeout(applyBest, 400); });
 })();"#;
 
 pub const FIND_IN_PAGE_SCRIPT: &str = r#"(() => {
@@ -513,7 +540,7 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
           text.includes('twitch-stitched-ad') ||
           text.includes('AMAZON-AD') ||
           text.includes('X-TV-TWITCH-AD-URL') ||
-          text.includes('stitched')
+          text.includes('stitched_ad')
         );
       }
 
@@ -675,7 +702,8 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
       let wrapped = scriptURL;
       try {
         const s = typeof scriptURL === 'string' ? scriptURL : String(scriptURL || '');
-        if (s.startsWith('blob:') || s.includes('twitch') || s.includes('ttvnw') || s.includes('amazon-ivs')) {
+        const isModule = options && options.type === 'module';
+        if (!isModule && (s.startsWith('blob:') || s.includes('twitch') || s.includes('ttvnw') || s.includes('amazon-ivs'))) {
           const code = WORKER_PATCH + '\nimportScripts(' + JSON.stringify(s) + ');\n';
           const blob = new Blob([code], { type: 'application/javascript' });
           wrapped = URL.createObjectURL(blob);
@@ -712,7 +740,9 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
   let lastErrReload = 0;
   setInterval(() => {
     if (document.hidden) return;
-    const overlay = document.querySelector('.video-player__overlay, [data-a-target="player-overlay-content-gate"]');
+    const vid = document.querySelector('video');
+    if (vid && vid.readyState >= 3 && !vid.error) return;
+    const overlay = document.querySelector('[data-a-target="player-overlay-content-gate"], .video-player__overlay');
     if (!overlay || !(overlay.textContent || '').includes('Error #3000')) return;
     const now = Date.now();
     if (now - lastErrReload < 10000) return;
@@ -966,23 +996,27 @@ pub const VIDEO_KEYS_SCRIPT: &str = r#"(() => {
     return vids[0];
   };
 
+  const HOST = (location.hostname || '').toLowerCase();
+  const IS_TWITCH = HOST.includes('twitch.tv');
+  const IS_YOUTUBE = HOST.includes('youtube.com');
+
   // Prevent Alt+Tab focus return from accidentally triggering Twitch Theatre Mode (Alt+T) or collapsing chat
   let lastTwitchFocusAt = 0;
   const markTwitchFocus = () => {
     lastTwitchFocusAt = Date.now();
-    const host = (location.hostname || '').toLowerCase();
-    if (!host.includes('twitch.tv')) return;
+    if (!IS_TWITCH) return;
     const ae = document.activeElement;
     if (ae && ae.matches && ae.matches('[data-a-target="player-theatre-mode-button"], [data-a-target="right-column__toggle-collapse-btn"]')) {
       try { ae.blur(); } catch (_) {}
     }
   };
-  window.addEventListener('focus', markTwitchFocus, true);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) markTwitchFocus(); }, true);
+  if (IS_TWITCH) {
+    window.addEventListener('focus', markTwitchFocus, true);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) markTwitchFocus(); }, true);
+  }
 
   document.addEventListener('keydown', (e) => {
-    const host = (location.hostname || '').toLowerCase();
-    if (host.includes('twitch.tv')) {
+    if (IS_TWITCH) {
       const k = (e.key || '').toLowerCase();
       if (e.altKey && k === 'tab') {
         e.stopPropagation();
@@ -994,18 +1028,13 @@ pub const VIDEO_KEYS_SCRIPT: &str = r#"(() => {
         return;
       }
     }
-  }, true);
-
-  document.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
-    if (isTyping(e.target) || isTyping(document.activeElement)) return;
     const code = e.code;
     if (code !== 'Space' && code !== 'KeyK' && code !== 'KeyM') return;
-
-    const host = (location.hostname || '').toLowerCase();
+    if (isTyping(e.target) || isTyping(document.activeElement)) return;
 
     // Twitch: trigger Twitch's own player buttons in capture phase (works in fullscreen & normal without double-toggling)
-    if (host.includes('twitch.tv')) {
+    if (IS_TWITCH) {
       const root = document.fullscreenElement || document;
       if (code === 'Space' || code === 'KeyK') {
         const btn = root.querySelector('[data-a-target="player-play-pause-button"]') ||
@@ -1036,7 +1065,7 @@ pub const VIDEO_KEYS_SCRIPT: &str = r#"(() => {
     }
 
     // YouTube: handle natively via #movie_player, only rescue Space when focus drifted to body
-    if (host.includes('youtube.com')) {
+    if (IS_YOUTUBE) {
       if (code === 'Space') {
         const player = document.getElementById('movie_player');
         const active = document.activeElement;
@@ -1369,8 +1398,10 @@ pub const SHIFT_SCROLL_VOLUME_SCRIPT: &str = r#"(() => {
 
   window.addEventListener('wheel', (e) => {
     if (!e.shiftKey) return;
-    const vid = (e.target && e.target.closest && e.target.closest('video, audio')) ||
-                (document.querySelector('video') && e.target && e.target.closest && e.target.closest('.video-player, .html5-video-player') ? document.querySelector('video') : null);
+    const t = e.target && e.target.closest ? e.target : null;
+    if (!t) return;
+    const vid = t.closest('video, audio') ||
+      (t.closest('.video-player, .html5-video-player') ? document.querySelector('video') : null);
     if (!vid) return;
     e.preventDefault();
     e.stopPropagation();

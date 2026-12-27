@@ -106,7 +106,7 @@ pub fn load_downloads_history() -> Vec<DownloadEntry> {
 pub fn save_downloads_history(items: &[DownloadEntry]) {
     let p = crate::settings::data_dir().join("downloads_history.json");
     if let Ok(json) = serde_json::to_string(items) {
-        let _ = std::fs::write(p, json);
+        let _ = crate::settings::atomic_write(&p, json.as_bytes());
     }
 }
 
@@ -149,6 +149,8 @@ pub enum UiCommand {
     ReloadTab { id: u64 },
     MuteOtherTabs { keep_id: u64 },
     SyncActiveZoom,
+    SetChromeOverlay { extra_height: i32, rect: Option<(i32, i32, i32, i32)> },
+    FocusWindow,
     DestroyChildHwnd { hwnd: isize },
     DuplicateTab { id: u64 },
     CloseOtherTabs { id: u64 },
@@ -192,7 +194,7 @@ struct StateResponse<'a> {
     settings: &'a BrowserSettings,
     bookmarks: &'a [BookmarkItem],
     tiles: &'a [QuickTile],
-    history: Vec<crate::history::HistoryEntry>,
+    history: &'a [crate::history::HistoryEntry],
     downloads: &'a [DownloadEntry],
     ads_blocked: u64,
     ram_mb: u64,
@@ -200,7 +202,52 @@ struct StateResponse<'a> {
     update_status: &'a str,
 }
 
+#[derive(Serialize)]
+struct UiSoundsResponse<'a> {
+    enabled: bool,
+    volume: u8,
+    pack: &'a str,
+    tab_open: bool,
+    tab_close: bool,
+    tab_switch: bool,
+    click: bool,
+    typing: bool,
+}
+
+#[derive(Serialize)]
+struct TabsResponse<'a> {
+    active_id: u64,
+    tabs: &'a [TabSummary],
+    shields_enabled: bool,
+    show_bookmarks_bar: bool,
+    bookmarks: &'a [BookmarkItem],
+    theme: &'a str,
+    custom_theme: &'a crate::settings::CustomTheme,
+    active_downloads: usize,
+    download_progress: i32,
+    download_done_count: usize,
+    recent_downloads: &'a [DownloadEntry],
+    active_dark: bool,
+    active_volume: u32,
+    active_speed: f64,
+    active_zoom: u32,
+    ads_blocked: u64,
+    ram_mb: u64,
+    game_mode: bool,
+    sleeping_count: usize,
+    has_update: bool,
+    update_version: Option<&'a str>,
+    ui_sounds: UiSoundsResponse<'a>,
+}
+
+const MAX_HTTP_BODY: usize = 18 * 1024 * 1024;
+const WORKER_COUNT: usize = 8;
+const MAX_KEEPALIVE_REQUESTS: usize = 64;
+
 pub fn start_local_api(state: SharedAppState) -> u16 {
+    use std::collections::VecDeque;
+    use std::sync::Condvar;
+
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind local Swarm API");
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
     let expected_token: Arc<str> = if let Ok(mut st) = state.lock() {
@@ -210,12 +257,45 @@ pub fn start_local_api(state: SharedAppState) -> u16 {
         Arc::from("")
     };
 
+    let queue: Arc<(Mutex<VecDeque<TcpStream>>, Condvar)> =
+        Arc::new((Mutex::new(VecDeque::with_capacity(32)), Condvar::new()));
+
+    for i in 0..WORKER_COUNT {
+        let q = queue.clone();
+        let st = state.clone();
+        let tok = expected_token.clone();
+        let _ = thread::Builder::new()
+            .name(format!("swarm-api-{i}"))
+            .stack_size(256 * 1024)
+            .spawn(move || loop {
+                let stream = {
+                    let (lock, cvar) = &*q;
+                    let Ok(mut pending) = lock.lock() else { return };
+                    while pending.is_empty() {
+                        match cvar.wait(pending) {
+                            Ok(g) => pending = g,
+                            Err(_) => return,
+                        }
+                    }
+                    match pending.pop_front() {
+                        Some(s) => s,
+                        None => continue,
+                    }
+                };
+                handle_client_conn(stream, &st, &tok);
+            });
+    }
+
     thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { continue };
-            let st = state.clone();
-            let tok = expected_token.clone();
-            thread::spawn(move || handle_client(stream, st, tok));
+            let (lock, cvar) = &*queue;
+            if let Ok(mut pending) = lock.lock() {
+                if pending.len() < 128 {
+                    pending.push_back(stream);
+                    cvar.notify_one();
+                }
+            }
         }
     });
 
@@ -229,67 +309,144 @@ fn dispatch_ui(state: &SharedAppState, cmd: UiCommand) {
     }
 }
 
-fn parse_query_token(path_and_query: &str) -> (&str, Option<String>) {
-    let mut parts = path_and_query.splitn(2, '?');
-    let path = parts.next().unwrap_or("/");
-    let query = parts.next().unwrap_or("");
+#[inline]
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn parse_query_token(path_and_query: &str) -> (&str, Option<&str>) {
+    let (path, query) = path_and_query.split_once('?').unwrap_or((path_and_query, ""));
     let mut token = None;
     for pair in query.split('&') {
         if let Some(val) = pair.strip_prefix("token=") {
-            token = Some(val.to_string());
+            token = Some(val);
+            break;
         }
     }
     (path, token)
 }
 
-fn send_html(stream: &mut TcpStream, body: &str) {
-    let resp = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
+#[inline]
+fn conn_hdr(keep_alive: bool) -> &'static str {
+    if keep_alive { "keep-alive" } else { "close" }
+}
+
+fn send_html(stream: &mut TcpStream, body: &str, keep_alive: bool) {
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: {}\r\n\r\n",
+        body.len(),
+        conn_hdr(keep_alive),
     );
-    let _ = stream.write_all(resp.as_bytes());
+    let _ = stream.write_all(header.as_bytes());
+    if !body.is_empty() {
+        let _ = stream.write_all(body.as_bytes());
+    }
     let _ = stream.flush();
 }
 
-fn send_response(stream: &mut TcpStream, status: &str, body: &str) {
-    let resp = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store, no-cache, must-revalidate\r\nPragma: no-cache\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
+fn send_response(stream: &mut TcpStream, status: &str, body: &str, keep_alive: bool) {
+    let header = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store, no-cache, must-revalidate\r\nPragma: no-cache\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\nContent-Length: {}\r\nConnection: {}\r\n\r\n",
+        body.len(),
+        conn_hdr(keep_alive),
     );
-    let _ = stream.write_all(resp.as_bytes());
+    let _ = stream.write_all(header.as_bytes());
+    if !body.is_empty() {
+        let _ = stream.write_all(body.as_bytes());
+    }
     let _ = stream.flush();
 }
 
-fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, String)> {
-    let mut buf = Vec::with_capacity(4096);
-    let mut chunk = [0u8; 2048];
-    let mut header_end = None;
+fn find_header_end(buf: &[u8], start: usize) -> Option<usize> {
+    if buf.len() < 4 {
+        return None;
+    }
+    let from = start.saturating_sub(3);
+    buf[from..]
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|off| from + off + 4)
+}
+
+fn read_http_request(
+    stream: &mut TcpStream,
+    buf: &mut Vec<u8>,
+    first_req: bool,
+) -> Option<(String, String, String, bool)> {
+    let mut chunk = [0u8; 4096];
+    let mut header_end: Option<usize> = None;
     let mut content_len = 0usize;
+    let mut scanned_len = 0usize;
+    let mut keep_alive = true;
+
+    let idle_timeout = if first_req {
+        std::time::Duration::from_secs(3)
+    } else {
+        std::time::Duration::from_millis(450)
+    };
+    let _ = stream.set_read_timeout(Some(idle_timeout));
 
     loop {
-        match stream.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => {
-                buf.extend_from_slice(&chunk[..n]);
-                if header_end.is_none() {
-                    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                        header_end = Some(pos + 4);
-                        let headers_str = String::from_utf8_lossy(&buf[..pos]);
-                        for line in headers_str.lines() {
-                            if line.len() >= 15
-                                && line.as_bytes()[..15].eq_ignore_ascii_case(b"content-length:")
-                            {
-                                content_len = line[15..].trim().parse::<usize>().unwrap_or(0);
-                            }
+        if header_end.is_none() {
+            if let Some(end) = find_header_end(buf, scanned_len) {
+                header_end = Some(end);
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+                let headers_str = String::from_utf8_lossy(&buf[..end - 4]);
+                let is_http10 = headers_str
+                    .lines()
+                    .next()
+                    .map(|l| l.contains("HTTP/1.0"))
+                    .unwrap_or(false);
+                if is_http10 {
+                    keep_alive = false;
+                }
+                for line in headers_str.lines().skip(1) {
+                    if line.len() >= 15
+                        && line.as_bytes()[..15].eq_ignore_ascii_case(b"content-length:")
+                    {
+                        content_len = line[15..].trim().parse::<usize>().unwrap_or(0);
+                        if content_len > MAX_HTTP_BODY {
+                            return None;
+                        }
+                    } else if line.len() >= 11
+                        && line.as_bytes()[..11].eq_ignore_ascii_case(b"connection:")
+                    {
+                        let v = line[11..].trim();
+                        if v.eq_ignore_ascii_case("close") {
+                            keep_alive = false;
+                        } else if v.eq_ignore_ascii_case("keep-alive") {
+                            keep_alive = true;
                         }
                     }
                 }
-                if let Some(end) = header_end {
-                    if buf.len() >= end + content_len {
-                        break;
-                    }
-                }
-                if buf.len() > 16_777_216 {
+            } else {
+                scanned_len = buf.len();
+            }
+        }
+
+        if let Some(end) = header_end {
+            if buf.len() >= end + content_len {
+                break;
+            }
+            if end + content_len > buf.capacity() {
+                buf.reserve((end + content_len).saturating_sub(buf.len()));
+            }
+        } else if buf.len() > 64 * 1024 {
+            return None;
+        }
+
+        match stream.read(&mut chunk) {
+            Ok(0) => return None,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.len() > MAX_HTTP_BODY + 64 * 1024 {
                     return None;
                 }
             }
@@ -298,31 +455,42 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, String)>
     }
 
     let end = header_end?;
-    let head = String::from_utf8_lossy(&buf[..end]).to_string();
-    let body = String::from_utf8_lossy(&buf[end..]).to_string();
-    let first_line = head.lines().next()?;
+    let head_line_end = buf[..end]
+        .windows(2)
+        .position(|w| w == b"\r\n")
+        .unwrap_or(end.saturating_sub(4));
+    let first_line = std::str::from_utf8(&buf[..head_line_end]).ok()?;
     let mut parts = first_line.split_whitespace();
     let method = parts.next()?.to_string();
     let target = parts.next()?.to_string();
-    Some((method, target, body))
+    let body_end = end + content_len;
+    let body = if content_len > 0 {
+        String::from_utf8_lossy(&buf[end..body_end]).into_owned()
+    } else {
+        String::new()
+    };
+    buf.drain(..body_end);
+    Some((method, target, body, keep_alive))
 }
 
 const SWARM_LOGO_PNG: &[u8] = include_bytes!("../assets/swarm_logo.png");
 
-fn send_png(stream: &mut TcpStream, bytes: &[u8]) {
+fn send_png(stream: &mut TcpStream, bytes: &[u8], keep_alive: bool) {
     let header = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nCache-Control: public, max-age=86400\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
-        bytes.len()
+        "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nCache-Control: public, max-age=86400\r\nAccess-Control-Allow-Origin: *\r\nConnection: {}\r\n\r\n",
+        bytes.len(),
+        conn_hdr(keep_alive),
     );
     let _ = stream.write_all(header.as_bytes());
     let _ = stream.write_all(bytes);
     let _ = stream.flush();
 }
 
-fn send_media(stream: &mut TcpStream, content_type: &str, bytes: &[u8]) {
+fn send_media(stream: &mut TcpStream, content_type: &str, bytes: &[u8], keep_alive: bool) {
     let header = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: public, max-age=31536000, immutable\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
-        bytes.len()
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: public, max-age=31536000, immutable\r\nAccess-Control-Allow-Origin: *\r\nConnection: {}\r\n\r\n",
+        bytes.len(),
+        conn_hdr(keep_alive),
     );
     let _ = stream.write_all(header.as_bytes());
     let _ = stream.write_all(bytes);
@@ -354,6 +522,7 @@ fn clear_local_theme_bg_files() {
 }
 
 fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    #[inline]
     fn val(b: u8) -> Option<u8> {
         match b {
             b'A'..=b'Z' => Some(b - b'A'),
@@ -364,66 +533,105 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
             _ => None,
         }
     }
-    let clean: Vec<u8> = input
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
-    if clean.is_empty() {
-        return None;
-    }
-    let mut out = Vec::with_capacity((clean.len() * 3) / 4);
-    let mut i = 0;
-    while i < clean.len() {
-        let a = val(clean[i])?;
-        let b = if i + 1 < clean.len() { val(clean[i + 1])? } else { break };
-        out.push((a << 2) | (b >> 4));
-        if i + 2 < clean.len() && clean[i + 2] != b'=' {
-            let c = val(clean[i + 2])?;
-            out.push((b << 4) | (c >> 2));
-            if i + 3 < clean.len() && clean[i + 3] != b'=' {
-                let d = val(clean[i + 3])?;
-                out.push((c << 6) | d);
-            }
+    let mut out = Vec::with_capacity((input.len() * 3) / 4);
+    let mut quad = [0u8; 4];
+    let mut qlen = 0usize;
+    let mut pad = 0usize;
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
         }
-        i += 4;
+        if b == b'=' {
+            quad[qlen] = 0;
+            pad += 1;
+        } else {
+            quad[qlen] = val(b)?;
+        }
+        qlen += 1;
+        if qlen == 4 {
+            out.push((quad[0] << 2) | (quad[1] >> 4));
+            if pad < 2 {
+                out.push((quad[1] << 4) | (quad[2] >> 2));
+            }
+            if pad == 0 {
+                out.push((quad[2] << 6) | quad[3]);
+            }
+            qlen = 0;
+            pad = 0;
+        }
     }
-    Some(out)
+    if qlen >= 2 {
+        out.push((quad[0] << 2) | (quad[1] >> 4));
+        if qlen == 3 {
+            out.push((quad[1] << 4) | (quad[2] >> 2));
+        }
+    }
+    if out.is_empty() { None } else { Some(out) }
 }
 
-fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: Arc<str>) {
+fn handle_client_conn(mut stream: TcpStream, state: &SharedAppState, expected_token: &str) {
     let _ = stream.set_nodelay(true);
-    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(3)));
-    let Some((method, target, body)) = read_http_request(&mut stream) else {
+    let mut buf = Vec::with_capacity(4096);
+    for req_idx in 0..MAX_KEEPALIVE_REQUESTS {
+        let Some((method, target, body, keep_alive)) =
+            read_http_request(&mut stream, &mut buf, req_idx == 0)
+        else {
+            break;
+        };
+        let keep_open = keep_alive && (req_idx + 1 < MAX_KEEPALIVE_REQUESTS);
+        handle_single_request(&mut stream, state, expected_token, &method, &target, &body, keep_open);
+        if !keep_open {
+            break;
+        }
+        if buf.capacity() > 64 * 1024 && buf.is_empty() {
+            buf = Vec::with_capacity(4096);
+        }
+    }
+}
+
+fn handle_single_request(
+    stream: &mut TcpStream,
+    state: &SharedAppState,
+    expected_token: &str,
+    method: &str,
+    target: &str,
+    body: &str,
+    keep_alive: bool,
+) {
+    if method == "OPTIONS" {
+        send_response(stream, "204 No Content", "", keep_alive);
         return;
+    }
+
+    let (path, req_token) = parse_query_token(target);
+    let tok_ok = req_token
+        .map(|t| ct_eq(t.as_bytes(), expected_token.as_bytes()))
+        .unwrap_or(false);
+    if !tok_ok {
+        send_response(stream, "403 Forbidden", r#"{"error":"invalid token"}"#, false);
+        return;
+    }
+
+    let json_body: Value = if method == "POST" && !body.is_empty() {
+        serde_json::from_str(body).unwrap_or(Value::Null)
+    } else {
+        Value::Null
     };
 
-    if method == "OPTIONS" {
-        send_response(&mut stream, "204 No Content", "");
-        return;
-    }
-
-    let (path, req_token) = parse_query_token(&target);
-    if req_token.as_deref() != Some(&*expected_token) {
-        send_response(&mut stream, "403 Forbidden", r#"{"error":"invalid token"}"#);
-        return;
-    }
-
-    let json_body: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-
-    match (method.as_str(), path) {
+    match (method, path) {
         ("GET", "/assets/logo.png") => {
-            send_png(&mut stream, SWARM_LOGO_PNG);
+            send_png(stream, SWARM_LOGO_PNG, keep_alive);
             return;
         }
 
         ("GET", "/assets/theme_bg") => {
             if let Some((path, mime)) = find_local_theme_bg() {
                 if let Ok(bytes) = std::fs::read(&path) {
-                    send_media(&mut stream, mime, &bytes);
+                    send_media(stream, mime, &bytes, keep_alive);
                     return;
                 }
             }
-            send_response(&mut stream, "404 Not Found", r#"{"error":"no theme bg"}"#);
+            send_response(stream, "404 Not Found", r#"{"error":"no theme bg"}"#, keep_alive);
             return;
         }
 
@@ -461,16 +669,16 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                             st.settings.custom_theme.bg_version = st.settings.custom_theme.bg_version.wrapping_add(1);
                             let _ = save_settings(&st.settings);
                             let ver = st.settings.custom_theme.bg_version;
-                            send_response(&mut stream, "200 OK", &format!(r#"{{"ok":true,"bg_version":{ver}}}"#));
+                            send_response(stream, "200 OK", &format!(r#"{{"ok":true,"bg_version":{ver}}}"#), keep_alive);
                             return;
                         }
                     }
                 } else {
-                    send_response(&mut stream, "413 Payload Too Large", r#"{"error":"file exceeds 12MB"}"#);
+                    send_response(stream, "413 Payload Too Large", r#"{"error":"file exceeds 12MB"}"#, keep_alive);
                     return;
                 }
             }
-            send_response(&mut stream, "400 Bad Request", r#"{"error":"invalid image data"}"#);
+            send_response(stream, "400 Bad Request", r#"{"error":"invalid image data"}"#, keep_alive);
             return;
         }
 
@@ -481,36 +689,55 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 st.settings.custom_theme.bg_version = st.settings.custom_theme.bg_version.wrapping_add(1);
                 let _ = save_settings(&st.settings);
             }
-            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
             return;
         }
 
         ("GET", "/chrome") => {
-            if let Ok(st) = state.lock() {
-                let html = chrome_ui::render_chrome_html(st.port, &st.token);
-                send_html(&mut stream, &html);
+            let info = state.lock().ok().map(|st| (st.port, st.token.clone()));
+            if let Some((port, token)) = info {
+                let html = chrome_ui::render_chrome_html(port, &token);
+                send_html(stream, &html, keep_alive);
                 return;
             }
-            send_response(&mut stream, "500 Internal Server Error", r#"{"error":"state lock failed"}"#);
+            send_response(stream, "500 Internal Server Error", r#"{"error":"state lock failed"}"#, keep_alive);
         }
 
         ("GET", "/home") => {
-            if let Ok(st) = state.lock() {
-                let html = swarm_home::render_home_html(&st.settings, st.port, &st.token);
-                send_html(&mut stream, &html);
+            let info = state
+                .lock()
+                .ok()
+                .map(|st| (st.settings.clone(), st.port, st.token.clone()));
+            if let Some((settings, port, token)) = info {
+                let html = swarm_home::render_home_html(&settings, port, &token);
+                send_html(stream, &html, keep_alive);
                 return;
             }
-            send_response(&mut stream, "500 Internal Server Error", r#"{"error":"state lock failed"}"#);
+            send_response(stream, "500 Internal Server Error", r#"{"error":"state lock failed"}"#, keep_alive);
         }
 
         ("GET", "/multi") => {
-            if let Ok(st) = state.lock() {
-                let channels = multistream::parse_channels_from_target(&target);
-                let html = multistream::render_multistream_html(&channels, &st.settings.theme, &st.token);
-                send_html(&mut stream, &html);
+            let info = state
+                .lock()
+                .ok()
+                .map(|st| (st.settings.theme.clone(), st.token.clone()));
+            if let Some((theme, token)) = info {
+                let channels = multistream::parse_channels_from_target(target);
+                let html = multistream::render_multistream_html(&channels, &theme, &token);
+                send_html(stream, &html, keep_alive);
                 return;
             }
-            send_response(&mut stream, "500 Internal Server Error", r#"{"error":"state lock failed"}"#);
+            send_response(stream, "500 Internal Server Error", r#"{"error":"state lock failed"}"#, keep_alive);
+        }
+
+        ("GET", "/api/downloads") => {
+            if let Ok(st) = state.lock() {
+                if let Ok(out) = serde_json::to_string(&st.downloads) {
+                    send_response(stream, "200 OK", &out, keep_alive);
+                    return;
+                }
+            }
+            send_response(stream, "500 Internal Server Error", r#"{"error":"state lock failed"}"#, keep_alive);
         }
 
         ("GET", "/api/tabs") => {
@@ -525,100 +752,103 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 let prev = LAST_ZOOM_SYNC_MS.load(Ordering::Relaxed);
                 if now_ms.saturating_sub(prev) >= 5000 {
                     LAST_ZOOM_SYNC_MS.store(now_ms, Ordering::Relaxed);
-                    dispatch_ui(&state, UiCommand::SyncActiveZoom);
+                    dispatch_ui(state, UiCommand::SyncActiveZoom);
                 }
             }
             if let Ok(st) = state.lock() {
-                let active_dl_list: Vec<&DownloadEntry> = st
-                    .downloads
-                    .iter()
-                    .filter(|d| d.in_progress && !d.complete && !d.canceled)
-                    .collect();
-                let active_downloads = active_dl_list.len();
-                let download_progress: i32 = if active_downloads == 0 {
-                    0
-                } else {
-                    let total_sum: i64 = active_dl_list.iter().filter(|d| d.total_bytes > 0).map(|d| d.total_bytes).sum();
-                    let recv_sum: i64 = active_dl_list.iter().filter(|d| d.total_bytes > 0).map(|d| d.received_bytes).sum();
-                    if total_sum > 0 {
-                        ((recv_sum.saturating_mul(100)) / total_sum).clamp(0, 100) as i32
-                    } else {
-                        let known: Vec<i32> = active_dl_list.iter().map(|d| d.percent).filter(|&p| p >= 0).collect();
-                        if !known.is_empty() {
-                            (known.iter().sum::<i32>() / known.len() as i32).clamp(0, 100)
-                        } else {
-                            -1
+                let mut active_downloads = 0usize;
+                let mut total_sum = 0i64;
+                let mut recv_sum = 0i64;
+                let mut pct_sum = 0i32;
+                let mut pct_count = 0i32;
+                let mut download_done_count = 0usize;
+                for d in &st.downloads {
+                    if d.complete {
+                        download_done_count += 1;
+                    }
+                    if d.in_progress && !d.complete && !d.canceled {
+                        active_downloads += 1;
+                        if d.total_bytes > 0 {
+                            total_sum = total_sum.saturating_add(d.total_bytes);
+                            recv_sum = recv_sum.saturating_add(d.received_bytes);
+                        }
+                        if d.percent >= 0 {
+                            pct_sum += d.percent;
+                            pct_count += 1;
                         }
                     }
+                }
+                let download_progress: i32 = if active_downloads == 0 {
+                    0
+                } else if total_sum > 0 {
+                    ((recv_sum.saturating_mul(100)) / total_sum).clamp(0, 100) as i32
+                } else if pct_count > 0 {
+                    (pct_sum / pct_count).clamp(0, 100)
+                } else {
+                    -1
                 };
-                let download_done_count = st.downloads.iter().filter(|d| d.complete).count();
-                let active_url = st
-                    .tabs
-                    .iter()
-                    .find(|t| t.id == st.active_tab_id)
-                    .map(|t| t.url.clone())
-                    .unwrap_or_default();
-                let active_host = url::Url::parse(&active_url)
-                    .ok()
-                    .and_then(|u| u.host_str().map(|h| h.to_lowercase()))
-                    .unwrap_or_default();
+
+                let mut sleeping_count = 0usize;
+                let mut active_tab: Option<&TabSummary> = None;
+                for t in &st.tabs {
+                    if t.sleeping {
+                        sleeping_count += 1;
+                    }
+                    if t.id == st.active_tab_id {
+                        active_tab = Some(t);
+                    }
+                }
+                let active_url = active_tab.map(|t| t.url.as_str()).unwrap_or("");
+                let active_host = crate::adblock_engine::extract_host_slice(active_url);
                 let active_dark = !active_host.is_empty()
-                    && st.settings.force_dark_sites.iter().any(|d| d == &active_host);
-                let active_volume = st
-                    .tabs
-                    .iter()
-                    .find(|t| t.id == st.active_tab_id)
-                    .map(|t| t.volume)
-                    .unwrap_or(100);
-                let active_speed = st
-                    .tabs
-                    .iter()
-                    .find(|t| t.id == st.active_tab_id)
-                    .map(|t| t.speed)
-                    .unwrap_or(1.0);
-                let active_zoom = st
-                    .tabs
-                    .iter()
-                    .find(|t| t.id == st.active_tab_id)
-                    .map(|t| t.zoom_pct)
-                    .unwrap_or(100);
-                let payload = serde_json::json!({
-                    "active_id": st.active_tab_id,
-                    "tabs": st.tabs,
-                    "shields_enabled": st.settings.enable_adblock,
-                    "show_bookmarks_bar": st.settings.show_bookmarks_bar,
-                    "bookmarks": st.bookmarks,
-                    "theme": st.settings.theme,
-                    "custom_theme": st.settings.custom_theme,
-                    "active_downloads": active_downloads,
-                    "download_progress": download_progress,
-                    "download_done_count": download_done_count,
-                    "recent_downloads": st.downloads.iter().take(4).collect::<Vec<_>>(),
-                    "active_dark": active_dark,
-                    "active_volume": active_volume,
-                    "active_speed": active_speed,
-                    "active_zoom": active_zoom,
-                    "ads_blocked": crate::stats::ads_blocked(),
-                    "ram_mb": crate::stats::ram_mb(),
-                    "game_mode": st.game_mode,
-                    "sleeping_count": st.tabs.iter().filter(|t| t.sleeping).count(),
-                    "has_update": st.update_info.is_some(),
-                    "update_version": st.update_info.as_ref().map(|u| u.version.clone()),
-                    "ui_sounds": {
-                        "enabled": st.settings.ui_sounds_enabled,
-                        "volume": st.settings.ui_sounds_volume,
-                        "pack": st.settings.ui_sounds_pack,
-                        "tab_open": st.settings.ui_sound_tab_open,
-                        "tab_close": st.settings.ui_sound_tab_close,
-                        "tab_switch": st.settings.ui_sound_tab_switch,
-                        "click": st.settings.ui_sound_click,
-                        "typing": st.settings.ui_sound_typing,
+                    && st
+                        .settings
+                        .force_dark_sites
+                        .iter()
+                        .any(|d| d.eq_ignore_ascii_case(active_host));
+                let active_volume = active_tab.map(|t| t.volume).unwrap_or(100);
+                let active_speed = active_tab.map(|t| t.speed).unwrap_or(1.0);
+                let active_zoom = active_tab.map(|t| t.zoom_pct).unwrap_or(100);
+                let recent_len = st.downloads.len().min(4);
+                let payload = TabsResponse {
+                    active_id: st.active_tab_id,
+                    tabs: &st.tabs,
+                    shields_enabled: st.settings.enable_adblock,
+                    show_bookmarks_bar: st.settings.show_bookmarks_bar,
+                    bookmarks: &st.bookmarks,
+                    theme: &st.settings.theme,
+                    custom_theme: &st.settings.custom_theme,
+                    active_downloads,
+                    download_progress,
+                    download_done_count,
+                    recent_downloads: &st.downloads[..recent_len],
+                    active_dark,
+                    active_volume,
+                    active_speed,
+                    active_zoom,
+                    ads_blocked: crate::stats::ads_blocked(),
+                    ram_mb: crate::stats::ram_mb(),
+                    game_mode: st.game_mode,
+                    sleeping_count,
+                    has_update: st.update_info.is_some(),
+                    update_version: st.update_info.as_ref().map(|u| u.version.as_str()),
+                    ui_sounds: UiSoundsResponse {
+                        enabled: st.settings.ui_sounds_enabled,
+                        volume: st.settings.ui_sounds_volume,
+                        pack: &st.settings.ui_sounds_pack,
+                        tab_open: st.settings.ui_sound_tab_open,
+                        tab_close: st.settings.ui_sound_tab_close,
+                        tab_switch: st.settings.ui_sound_tab_switch,
+                        click: st.settings.ui_sound_click,
+                        typing: st.settings.ui_sound_typing,
                     },
-                });
-                send_response(&mut stream, "200 OK", &payload.to_string());
-                return;
+                };
+                if let Ok(out) = serde_json::to_string(&payload) {
+                    send_response(stream, "200 OK", &out, keep_alive);
+                    return;
+                }
             }
-            send_response(&mut stream, "500 Internal Server Error", r#"{"error":"state lock failed"}"#);
+            send_response(stream, "500 Internal Server Error", r#"{"error":"state lock failed"}"#, keep_alive);
         }
 
         ("POST", "/api/tabs/new") => {
@@ -630,34 +860,34 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 .get("activate")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
-            dispatch_ui(&state, UiCommand::NewTab { url, activate });
-            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            dispatch_ui(state, UiCommand::NewTab { url, activate });
+            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
         }
 
         ("POST", "/api/tabs/switch") => {
             if let Some(id) = json_body.get("id").and_then(|v| v.as_u64()) {
-                dispatch_ui(&state, UiCommand::SwitchTab { id });
-                send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+                dispatch_ui(state, UiCommand::SwitchTab { id });
+                send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
             } else {
-                send_response(&mut stream, "400 Bad Request", r#"{"error":"missing id"}"#);
+                send_response(stream, "400 Bad Request", r#"{"error":"missing id"}"#, keep_alive);
             }
         }
 
         ("POST", "/api/tabs/close") => {
             if let Some(id) = json_body.get("id").and_then(|v| v.as_u64()) {
-                dispatch_ui(&state, UiCommand::CloseTab { id });
-                send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+                dispatch_ui(state, UiCommand::CloseTab { id });
+                send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
             } else {
-                send_response(&mut stream, "400 Bad Request", r#"{"error":"missing id"}"#);
+                send_response(stream, "400 Bad Request", r#"{"error":"missing id"}"#, keep_alive);
             }
         }
 
         ("POST", "/api/tabs/mute") => {
             if let Some(id) = json_body.get("id").and_then(|v| v.as_u64()) {
-                dispatch_ui(&state, UiCommand::ToggleMuteTab { id });
-                send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+                dispatch_ui(state, UiCommand::ToggleMuteTab { id });
+                send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
             } else {
-                send_response(&mut stream, "400 Bad Request", r#"{"error":"missing id"}"#);
+                send_response(stream, "400 Bad Request", r#"{"error":"missing id"}"#, keep_alive);
             }
         }
 
@@ -689,9 +919,9 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                         u
                     }
                 };
-                dispatch_ui(&state, UiCommand::NavigateActive { url: resolved });
+                dispatch_ui(state, UiCommand::NavigateActive { url: resolved });
             }
-            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
         }
 
         ("POST", "/api/tabs/nav") => {
@@ -705,45 +935,46 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 .map(|s| swarm_home::home_http_url(s.port, &s.token))
                 .unwrap_or_default();
             match action {
-                "back" => dispatch_ui(&state, UiCommand::GoBack),
-                "forward" => dispatch_ui(&state, UiCommand::GoForward),
-                "reload" => dispatch_ui(&state, UiCommand::Reload),
-                "home" => dispatch_ui(&state, UiCommand::NavigateActive { url: format!("{home_url}#home") }),
-                "settings" => dispatch_ui(&state, UiCommand::NewTab { url: Some(format!("{home_url}#settings")), activate: true }),
-                "updates" => dispatch_ui(&state, UiCommand::NewTab { url: Some(format!("{home_url}#updates")), activate: true }),
-                "shields" => dispatch_ui(&state, UiCommand::NewTab { url: Some(format!("{home_url}#shields")), activate: true }),
-                "downloads" => dispatch_ui(&state, UiCommand::NewTab { url: Some(format!("{home_url}#downloads")), activate: true }),
-                "pip" => dispatch_ui(&state, UiCommand::TogglePiP),
-                "zoom_reset" => dispatch_ui(&state, UiCommand::ZoomReset),
-                "reopen_closed" => dispatch_ui(&state, UiCommand::ReopenClosedTab),
+                "back" => dispatch_ui(state, UiCommand::GoBack),
+                "forward" => dispatch_ui(state, UiCommand::GoForward),
+                "reload" => dispatch_ui(state, UiCommand::Reload),
+                "home" => dispatch_ui(state, UiCommand::NavigateActive { url: format!("{home_url}#home") }),
+                "settings" => dispatch_ui(state, UiCommand::NewTab { url: Some(format!("{home_url}#settings")), activate: true }),
+                "updates" => dispatch_ui(state, UiCommand::NewTab { url: Some(format!("{home_url}#updates")), activate: true }),
+                "shields" => dispatch_ui(state, UiCommand::NewTab { url: Some(format!("{home_url}#shields")), activate: true }),
+                "downloads" => dispatch_ui(state, UiCommand::NewTab { url: Some(format!("{home_url}#downloads")), activate: true }),
+                "history" => dispatch_ui(state, UiCommand::NewTab { url: Some(format!("{home_url}#history")), activate: true }),
+                "pip" => dispatch_ui(state, UiCommand::TogglePiP),
+                "zoom_reset" => dispatch_ui(state, UiCommand::ZoomReset),
+                "reopen_closed" => dispatch_ui(state, UiCommand::ReopenClosedTab),
                 _ => {}
             }
-            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
         }
 
 
         ("POST", "/api/ram/trim") => {
             crate::stats::trim_swarm_working_sets();
             let mb = crate::stats::ram_mb();
-            send_response(&mut stream, "200 OK", &format!(r#"{{"ok":true,"ram_mb":{mb}}}"#));
+            send_response(stream, "200 OK", &format!(r#"{{"ok":true,"ram_mb":{mb}}}"#), keep_alive);
         }
 
         ("POST", "/api/tabs/sleep") => {
             if let Some(id) = json_body.get("id").and_then(|v| v.as_u64()) {
-                dispatch_ui(&state, UiCommand::SleepTab { id });
-                send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+                dispatch_ui(state, UiCommand::SleepTab { id });
+                send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
                 return;
             }
-            send_response(&mut stream, "400 Bad Request", r#"{"error":"missing id"}"#);
+            send_response(stream, "400 Bad Request", r#"{"error":"missing id"}"#, keep_alive);
         }
 
         ("POST", "/api/game_mode") => {
-            dispatch_ui(&state, UiCommand::ToggleGameMode);
-            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            dispatch_ui(state, UiCommand::ToggleGameMode);
+            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
         }
 
         ("POST", "/api/chrome/overlay") => {
-            let extra = json_body
+            let extra_height = json_body
                 .get("extra_height")
                 .and_then(|v| v.as_i64())
                 .unwrap_or(0) as i32;
@@ -754,8 +985,8 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 let h = r.get("h")?.as_i64()? as i32;
                 Some((x, y, w, h))
             });
-            win_host::set_chrome_overlay_rect(extra, rect);
-            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            dispatch_ui(state, UiCommand::SetChromeOverlay { extra_height, rect });
+            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
         }
 
         ("POST", "/api/suggest") => {
@@ -782,7 +1013,8 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                             }
                         }
                     }
-                    for h in st.history.entries.iter().rev().take(80) {
+                    // History entries are stored newest-first (index 0 is most recent)
+                    for h in st.history.entries.iter().take(200) {
                         if results.len() >= 6 { break; }
                         if h.title.to_lowercase().contains(&q) || h.url.to_lowercase().contains(&q) {
                             if seen.insert(h.url.clone()) {
@@ -821,36 +1053,36 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 }
             }
             let payload = serde_json::json!({ "suggestions": results });
-            send_response(&mut stream, "200 OK", &payload.to_string());
+            send_response(stream, "200 OK", &payload.to_string(), keep_alive);
         }
 
         ("POST", "/api/tabs/speed") => {
             if let Some(r) = json_body.get("rate").and_then(|v| v.as_f64()) {
                 let clamped = r.clamp(0.25, 4.0);
-                dispatch_ui(&state, UiCommand::SetActiveSpeed { rate: clamped });
+                dispatch_ui(state, UiCommand::SetActiveSpeed { rate: clamped });
             }
-            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
         }
 
         ("POST", "/api/tabs/pin") => {
             if let Some(id) = json_body.get("id").and_then(|v| v.as_u64()) {
-                dispatch_ui(&state, UiCommand::TogglePinTab { id });
+                dispatch_ui(state, UiCommand::TogglePinTab { id });
             }
-            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
         }
 
         ("POST", "/api/tabs/duplicate") => {
             if let Some(id) = json_body.get("id").and_then(|v| v.as_u64()) {
-                dispatch_ui(&state, UiCommand::DuplicateTab { id });
+                dispatch_ui(state, UiCommand::DuplicateTab { id });
             }
-            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
         }
 
         ("POST", "/api/tabs/close_others") => {
             if let Some(id) = json_body.get("id").and_then(|v| v.as_u64()) {
-                dispatch_ui(&state, UiCommand::CloseOtherTabs { id });
+                dispatch_ui(state, UiCommand::CloseOtherTabs { id });
             }
-            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
         }
 
         ("POST", "/api/tabs/reorder") => {
@@ -858,9 +1090,9 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 json_body.get("from_id").and_then(|v| v.as_u64()),
                 json_body.get("to_id").and_then(|v| v.as_u64()),
             ) {
-                dispatch_ui(&state, UiCommand::ReorderTab { from_id, to_id });
+                dispatch_ui(state, UiCommand::ReorderTab { from_id, to_id });
             }
-            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
         }
 
         ("POST", "/api/tabs/volume") => {
@@ -869,18 +1101,18 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 .and_then(|v| v.as_u64())
                 .unwrap_or(100)
                 .clamp(0, 300) as u32;
-            dispatch_ui(&state, UiCommand::SetActiveVolume { percent });
-            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            dispatch_ui(state, UiCommand::SetActiveVolume { percent });
+            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
         }
 
         ("POST", "/api/tabs/dark_mode") => {
-            dispatch_ui(&state, UiCommand::ToggleForceDark);
-            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            dispatch_ui(state, UiCommand::ToggleForceDark);
+            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
         }
 
         ("POST", "/api/window/focus") => {
-            win_host::bring_to_front();
-            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            dispatch_ui(state, UiCommand::FocusWindow);
+            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
         }
 
         ("POST", "/api/system/default_browser") => {
@@ -890,25 +1122,25 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                     .args(["/C", "start", "", "ms-settings:defaultapps"])
                     .spawn();
             }
-            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
         }
 
         ("POST", "/api/tabs/reload") => {
             if let Some(id) = json_body.get("id").and_then(|v| v.as_u64()) {
-                dispatch_ui(&state, UiCommand::ReloadTab { id });
-                send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+                dispatch_ui(state, UiCommand::ReloadTab { id });
+                send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
                 return;
             }
-            send_response(&mut stream, "400 Bad Request", r#"{"error":"missing id"}"#);
+            send_response(stream, "400 Bad Request", r#"{"error":"missing id"}"#, keep_alive);
         }
 
         ("POST", "/api/tabs/mute_others") => {
             if let Some(keep_id) = json_body.get("id").and_then(|v| v.as_u64()) {
-                dispatch_ui(&state, UiCommand::MuteOtherTabs { keep_id });
-                send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+                dispatch_ui(state, UiCommand::MuteOtherTabs { keep_id });
+                send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
                 return;
             }
-            send_response(&mut stream, "400 Bad Request", r#"{"error":"missing id"}"#);
+            send_response(stream, "400 Bad Request", r#"{"error":"missing id"}"#, keep_alive);
         }
 
         ("POST", "/api/downloads/clear") => {
@@ -916,7 +1148,7 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 st.downloads.retain(|d| d.in_progress && !d.complete && !d.canceled);
                 save_downloads_history(&st.downloads);
             }
-            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
         }
 
         ("POST", "/api/downloads/open_file") => {
@@ -934,7 +1166,7 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                         .spawn();
                 }
             }
-            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
         }
 
         ("POST", "/api/downloads/control") => {
@@ -942,11 +1174,11 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 json_body.get("id").and_then(|v| v.as_u64()).map(|v| v as u32),
                 json_body.get("action").and_then(|v| v.as_str()).map(|s| s.to_string()),
             ) {
-                dispatch_ui(&state, UiCommand::DownloadControl { id, action });
-                send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+                dispatch_ui(state, UiCommand::DownloadControl { id, action });
+                send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
                 return;
             }
-            send_response(&mut stream, "400 Bad Request", r#"{"error":"missing id or action"}"#);
+            send_response(stream, "400 Bad Request", r#"{"error":"missing id or action"}"#, keep_alive);
         }
 
         ("POST", "/api/downloads/open_folder") => {
@@ -978,7 +1210,7 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                     let _ = std::process::Command::new("explorer.exe").arg(&norm_dir).spawn();
                 }
             }
-            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
         }
 
         ("POST", "/api/tabs/bookmark_active") => {
@@ -1001,24 +1233,24 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                                 });
                                 save_bookmarks(&st.bookmarks);
                             }
-                            send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+                            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
                             return;
                         }
                     }
                 }
             }
-            send_response(&mut stream, "200 OK", r#"{"ok":false}"#);
+            send_response(stream, "200 OK", r#"{"ok":false}"#, keep_alive);
         }
 
         ("GET", "/api/state") => {
             if let Ok(st) = state.lock() {
-                let hist = st.history.entries.iter().take(60).cloned().collect::<Vec<_>>();
+                let hist_len = st.history.entries.len().min(60);
                 let payload = StateResponse {
                     version: CURRENT_VERSION,
                     settings: &st.settings,
                     bookmarks: &st.bookmarks,
                     tiles: &st.tiles,
-                    history: hist,
+                    history: &st.history.entries[..hist_len],
                     downloads: &st.downloads,
                     ads_blocked: crate::stats::ads_blocked(),
                     ram_mb: crate::stats::ram_mb(),
@@ -1026,11 +1258,11 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                     update_status: &st.update_status,
                 };
                 if let Ok(out) = serde_json::to_string(&payload) {
-                    send_response(&mut stream, "200 OK", &out);
+                    send_response(stream, "200 OK", &out, keep_alive);
                     return;
                 }
             }
-            send_response(&mut stream, "500 Internal Server Error", r#"{"error":"state lock failed"}"#);
+            send_response(stream, "500 Internal Server Error", r#"{"error":"state lock failed"}"#, keep_alive);
         }
 
         ("POST", "/api/adblock/toggle") => {
@@ -1044,19 +1276,16 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                     ab.set_enabled(enabled);
                 }
                 let _ = save_settings(&st.settings);
-                send_response(&mut stream, "200 OK", &format!(r#"{{"enabled":{enabled}}}"#));
+                send_response(stream, "200 OK", &format!(r#"{{"enabled":{enabled}}}"#), keep_alive);
                 return;
             }
-            send_response(&mut stream, "500 Internal Server Error", r#"{"error":"failed"}"#);
+            send_response(stream, "500 Internal Server Error", r#"{"error":"failed"}"#, keep_alive);
         }
 
         ("POST", "/api/adblock/whitelist") => {
-            let domain = json_body
-                .get("domain")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim()
-                .to_lowercase();
+            let domain = crate::adblock_engine::normalize_host(
+                json_body.get("domain").and_then(|v| v.as_str()).unwrap_or(""),
+            );
             let action = json_body
                 .get("action")
                 .and_then(|v| v.as_str())
@@ -1064,8 +1293,8 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
             if let Ok(mut st) = state.lock() {
                 if !domain.is_empty() {
                     if action == "remove" {
-                        st.settings.adblock_whitelist.retain(|d| d != &domain);
-                    } else if !st.settings.adblock_whitelist.contains(&domain) {
+                        st.settings.adblock_whitelist.retain(|d| crate::adblock_engine::normalize_host(d) != domain);
+                    } else if !st.settings.adblock_whitelist.iter().any(|d| crate::adblock_engine::normalize_host(d) == domain) {
                         st.settings.adblock_whitelist.push(domain);
                     }
                     if let Ok(ab) = st.adblock.lock() {
@@ -1075,10 +1304,10 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 }
                 let out = serde_json::to_string(&st.settings.adblock_whitelist)
                     .unwrap_or_else(|_| "[]".to_string());
-                send_response(&mut stream, "200 OK", &out);
+                send_response(stream, "200 OK", &out, keep_alive);
                 return;
             }
-            send_response(&mut stream, "500 Internal Server Error", r#"{"error":"failed"}"#);
+            send_response(stream, "500 Internal Server Error", r#"{"error":"failed"}"#, keep_alive);
         }
 
         ("POST", "/api/settings") => {
@@ -1114,6 +1343,12 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 }
                 if let Some(v) = json_body.get("js_heap_limit_mb").and_then(|x| x.as_u64()) {
                     st.settings.js_heap_limit_mb = (v as u32).clamp(256, 2048);
+                }
+                if let Some(v) = json_body.get("tab_sleep_minutes").and_then(|x| x.as_u64()) {
+                    st.settings.tab_sleep_minutes = (v as u32).min(120);
+                }
+                if let Some(v) = json_body.get("disable_background_throttling").and_then(|x| x.as_bool()) {
+                    st.settings.disable_background_throttling = v;
                 }
                 if let Some(v) = json_body.get("hardware_video_decode").and_then(|x| x.as_bool()) {
                     st.settings.hardware_video_decode = v;
@@ -1202,10 +1437,10 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                     }
                 }
                 let _ = save_settings(&st.settings);
-                send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+                send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
                 return;
             }
-            send_response(&mut stream, "500 Internal Server Error", r#"{"error":"failed"}"#);
+            send_response(stream, "500 Internal Server Error", r#"{"error":"failed"}"#, keep_alive);
         }
 
         ("POST", "/api/bookmarks/add") => {
@@ -1231,10 +1466,10 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                     save_bookmarks(&st.bookmarks);
                 }
                 let out = serde_json::to_string(&st.bookmarks).unwrap_or_else(|_| "[]".to_string());
-                send_response(&mut stream, "200 OK", &out);
+                send_response(stream, "200 OK", &out, keep_alive);
                 return;
             }
-            send_response(&mut stream, "500 Internal Server Error", r#"{"error":"failed"}"#);
+            send_response(stream, "500 Internal Server Error", r#"{"error":"failed"}"#, keep_alive);
         }
 
         ("POST", "/api/bookmarks/remove") => {
@@ -1242,10 +1477,10 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
             if let Ok(mut st) = state.lock() {
                 remove_bookmark(&mut st.bookmarks, id);
                 let out = serde_json::to_string(&st.bookmarks).unwrap_or_else(|_| "[]".to_string());
-                send_response(&mut stream, "200 OK", &out);
+                send_response(stream, "200 OK", &out, keep_alive);
                 return;
             }
-            send_response(&mut stream, "500 Internal Server Error", r#"{"error":"failed"}"#);
+            send_response(stream, "500 Internal Server Error", r#"{"error":"failed"}"#, keep_alive);
         }
 
         ("POST", "/api/tiles/add") => {
@@ -1254,10 +1489,10 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
             if let Ok(mut st) = state.lock() {
                 add_tile(&mut st.tiles, title, url);
                 let out = serde_json::to_string(&st.tiles).unwrap_or_else(|_| "[]".to_string());
-                send_response(&mut stream, "200 OK", &out);
+                send_response(stream, "200 OK", &out, keep_alive);
                 return;
             }
-            send_response(&mut stream, "500 Internal Server Error", r#"{"error":"failed"}"#);
+            send_response(stream, "500 Internal Server Error", r#"{"error":"failed"}"#, keep_alive);
         }
 
         ("POST", "/api/tiles/remove") => {
@@ -1265,29 +1500,31 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
             if let Ok(mut st) = state.lock() {
                 remove_tile(&mut st.tiles, id);
                 let out = serde_json::to_string(&st.tiles).unwrap_or_else(|_| "[]".to_string());
-                send_response(&mut stream, "200 OK", &out);
+                send_response(stream, "200 OK", &out, keep_alive);
                 return;
             }
-            send_response(&mut stream, "500 Internal Server Error", r#"{"error":"failed"}"#);
+            send_response(stream, "500 Internal Server Error", r#"{"error":"failed"}"#, keep_alive);
         }
 
         ("POST", "/api/history/clear") => {
             if let Ok(mut st) = state.lock() {
                 st.history.clear();
-                send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+                st.history.save_if_dirty();
+                send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
                 return;
             }
-            send_response(&mut stream, "500 Internal Server Error", r#"{"error":"failed"}"#);
+            send_response(stream, "500 Internal Server Error", r#"{"error":"failed"}"#, keep_alive);
         }
 
         ("POST", "/api/history/delete") => {
             let id = json_body.get("id").and_then(|v| v.as_str()).unwrap_or("");
             if let Ok(mut st) = state.lock() {
                 st.history.delete(id);
-                send_response(&mut stream, "200 OK", r#"{"ok":true}"#);
+                st.history.save_if_dirty();
+                send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
                 return;
             }
-            send_response(&mut stream, "500 Internal Server Error", r#"{"error":"failed"}"#);
+            send_response(stream, "500 Internal Server Error", r#"{"error":"failed"}"#, keep_alive);
         }
 
         ("POST", "/api/update/check") => {
@@ -1315,27 +1552,27 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                     "update_info": st.update_info,
                     "status": st.update_status
                 });
-                send_response(&mut stream, "200 OK", &resp.to_string());
+                send_response(stream, "200 OK", &resp.to_string(), keep_alive);
                 return;
             }
-            send_response(&mut stream, "500 Internal Server Error", r#"{"error":"failed"}"#);
+            send_response(stream, "500 Internal Server Error", r#"{"error":"failed"}"#, keep_alive);
         }
 
         ("GET", "/api/update/progress") => {
             let prog = get_progress();
             let json = serde_json::to_string(&prog).unwrap_or_else(|_| "{}".to_string());
-            send_response(&mut stream, "200 OK", &json);
+            send_response(stream, "200 OK", &json, keep_alive);
         }
 
         ("POST", "/api/update/install") => {
             let info_opt = state.lock().ok().and_then(|s| s.update_info.clone());
             let Some(info) = info_opt else {
-                send_response(&mut stream, "400 Bad Request", r#"{"error":"No update available. Click Check now first."}"#);
+                send_response(stream, "400 Bad Request", r#"{"error":"No update available. Click Check now first."}"#, keep_alive);
                 return;
             };
             let cur_stage = get_progress().stage;
             if cur_stage == "downloading" || cur_stage == "applying" || cur_stage == "restarting" {
-                send_response(&mut stream, "200 OK", r#"{"ok":true,"already_running":true}"#);
+                send_response(stream, "200 OK", r#"{"ok":true,"already_running":true}"#, keep_alive);
                 return;
             }
             let use_fast = info.fast_download_url.is_some();
@@ -1346,11 +1583,9 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                 st.update_status = format!("Downloading v{ver}...");
             }
             set_progress("downloading", 0, 0, 0, mode, &format!("Starting download for v{ver}..."));
-            send_response(
-                &mut stream,
+            send_response(stream,
                 "200 OK",
-                &serde_json::json!({ "ok": true, "mode": mode, "version": ver }).to_string(),
-            );
+                &serde_json::json!({ "ok": true, "mode": mode, "version": ver }).to_string(), keep_alive);
             let st_clone = state.clone();
             thread::spawn(move || {
                 let fname = if use_fast { "Swarm-FastUpdate.exe" } else { "Swarm-Update.exe" };
@@ -1366,7 +1601,9 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
                                 set_progress("restarting", 100, 100, 0, mode, &format!("Restarting into Swarm v{ver}..."));
                                 if let Ok(mut st) = st_clone.lock() {
                                     st.update_status = format!("Restarting into v{ver}...");
+                                    st.history.save_if_dirty();
                                 }
+                                let _ = std::fs::remove_file(crate::settings::data_dir().join("running_instance.json"));
                                 thread::sleep(std::time::Duration::from_millis(650));
                                 std::process::exit(0);
                             }
@@ -1389,7 +1626,7 @@ fn handle_client(mut stream: TcpStream, state: SharedAppState, expected_token: A
         }
 
         _ => {
-            send_response(&mut stream, "404 Not Found", r#"{"error":"not found"}"#);
+            send_response(stream, "404 Not Found", r#"{"error":"not found"}"#, keep_alive);
         }
     }
 }

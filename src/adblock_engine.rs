@@ -7,7 +7,21 @@ use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 const DEFAULT_FILTERS: &str = include_str!("../assets/default_filters.txt");
+static ADBLOCK_ENABLED_FAST: AtomicBool = AtomicBool::new(true);
+static ADBLOCK_HAS_WHITELIST_FAST: AtomicBool = AtomicBool::new(false);
+
+#[inline]
+pub fn is_enabled_fast() -> bool {
+    ADBLOCK_ENABLED_FAST.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub fn has_whitelist_fast() -> bool {
+    ADBLOCK_HAS_WHITELIST_FAST.load(Ordering::Relaxed)
+}
 
 #[derive(Clone)]
 pub struct AdblockEngine {
@@ -24,6 +38,8 @@ impl AdblockEngine {
             let _ = fs::write(&filter_path, DEFAULT_FILTERS);
         }
         let engine = build_engine(DEFAULT_FILTERS);
+        ADBLOCK_ENABLED_FAST.store(true, Ordering::Relaxed);
+        ADBLOCK_HAS_WHITELIST_FAST.store(false, Ordering::Relaxed);
         Self {
             engine: Rc::new(RefCell::new(engine)),
             filter_path,
@@ -46,6 +62,7 @@ impl AdblockEngine {
 
     pub fn set_enabled(&self, enabled: bool) {
         self.enabled.set(enabled);
+        ADBLOCK_ENABLED_FAST.store(enabled, Ordering::Relaxed);
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -60,20 +77,39 @@ impl AdblockEngine {
                 clean.push(norm);
             }
         }
+        ADBLOCK_HAS_WHITELIST_FAST.store(!clean.is_empty(), Ordering::Relaxed);
         *self.whitelist.borrow_mut() = clean;
     }
 
-    pub fn is_whitelisted(&self, url: &str) -> bool {
-        let host = extract_host(url);
+    #[allow(dead_code)]
+    pub fn has_whitelist(&self) -> bool {
+        !self.whitelist.borrow().is_empty()
+    }
+
+    pub fn is_whitelisted_host(&self, host: &str) -> bool {
         if host.is_empty() {
             return false;
         }
-        self.whitelist.borrow().iter().any(|d| {
-            host == *d
-                || (host.len() > d.len()
-                    && host.ends_with(d.as_str())
-                    && host.as_bytes()[host.len() - d.len() - 1] == b'.')
+        let wl = self.whitelist.borrow();
+        if wl.is_empty() {
+            return false;
+        }
+        let hb = host.as_bytes();
+        wl.iter().any(|d| {
+            let db = d.as_bytes();
+            if hb.len() == db.len() {
+                hb.eq_ignore_ascii_case(db)
+            } else if hb.len() > db.len() {
+                let start = hb.len() - db.len();
+                hb[start - 1] == b'.' && hb[start..].eq_ignore_ascii_case(db)
+            } else {
+                false
+            }
         })
+    }
+
+    pub fn is_whitelisted(&self, url: &str) -> bool {
+        self.is_whitelisted_host(extract_host_slice(url))
     }
 
     pub fn should_block(&self, url: &str, source_url: &str, request_type: &str) -> bool {
@@ -99,20 +135,40 @@ fn build_engine(raw: &str) -> Engine {
     Engine::new_with_filter_set(filter_set)
 }
 
-pub fn normalize_host(raw: &str) -> String {
-    let trimmed = raw.trim().to_lowercase();
-    let trimmed = trimmed.strip_prefix("www.").unwrap_or(&trimmed);
-    if trimmed.contains("://") {
-        extract_host(trimmed)
+/// Zero-allocation host extractor for HTTP(S)/WS(S) URLs. Strips optional leading `www.`.
+#[inline]
+pub fn extract_host_slice(raw_url: &str) -> &str {
+    let rest = if let Some((_, after_scheme)) = raw_url.split_once("://") {
+        after_scheme
     } else {
-        trimmed.split('/').next().unwrap_or("").trim().to_string()
+        raw_url
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority
+        .rsplit_once('@')
+        .map(|(_, h)| h)
+        .unwrap_or(authority);
+    let host = if let Some(after_open) = host_port.strip_prefix('[') {
+        after_open.split(']').next().unwrap_or("")
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    if host.len() > 4 && host.as_bytes()[..4].eq_ignore_ascii_case(b"www.") {
+        &host[4..]
+    } else {
+        host
     }
 }
 
-pub fn extract_host(raw_url: &str) -> String {
-    let Ok(parsed) = url::Url::parse(raw_url) else {
+pub fn normalize_host(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
         return String::new();
-    };
-    let h = parsed.host_str().unwrap_or("").to_lowercase();
-    h.strip_prefix("www.").unwrap_or(&h).to_string()
+    }
+    extract_host_slice(trimmed).to_ascii_lowercase()
+}
+
+#[allow(dead_code)]
+pub fn extract_host(raw_url: &str) -> String {
+    extract_host_slice(raw_url).to_ascii_lowercase()
 }

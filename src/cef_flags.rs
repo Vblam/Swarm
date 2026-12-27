@@ -28,20 +28,21 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
         cmd.append_switch_with_value(
             Some(&CefString::from("enable-features")),
             Some(&CefString::from(
-                "D3D11VideoDecoder,PlatformHEVCDecoderSupport,DirectCompositionVideoOverlays,CanvasOopRasterization,ScrollPredictor,HighEfficiencyModeAvailable,CalculateNativeWinOcclusion",
+                "D3D11VideoDecoder,PlatformHEVCDecoderSupport,DirectCompositionVideoOverlays,CanvasOopRasterization,ScrollPredictor,HighEfficiencyModeAvailable,CalculateNativeWinOcclusion,ParallelDownloading",
             )),
         );
     } else {
         cmd.append_switch_with_value(
             Some(&CefString::from("enable-features")),
             Some(&CefString::from(
-                "ScrollPredictor,HighEfficiencyModeAvailable,CalculateNativeWinOcclusion",
+                "ScrollPredictor,HighEfficiencyModeAvailable,CalculateNativeWinOcclusion,ParallelDownloading",
             )),
         );
     }
 
-    // Fast HTTP/3 QUIC networking
+    // Fast HTTP/3 QUIC networking & disable tracking ping beacons
     cmd.append_switch(Some(&CefString::from("enable-quic")));
+    cmd.append_switch(Some(&CefString::from("no-pings")));
 
     // Enforce tight renderer process cap
     cmd.append_switch_with_value(
@@ -49,7 +50,7 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
         Some(&CefString::from(proc_limit.to_string().as_str())),
     );
 
-    // Lean V8 memory profile (4 MB semi-space + optimize-for-size keeps Twitch heap flat)
+    // Tuned V8 memory profile (12 MB semi-space keeps Twitch/YouTube GC pauses low)
     cmd.append_switch_with_value(
         Some(&CefString::from("js-flags")),
         Some(&CefString::from(
@@ -57,9 +58,9 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
         )),
     );
 
-    // Tight SSD disk cache (64 MB) + media cache (16 MB) to prevent RAM bloat
-    cmd.append_switch_with_value(Some(&CefString::from("disk-cache-size")), Some(&CefString::from("67108864")));
-    cmd.append_switch_with_value(Some(&CefString::from("media-cache-size")), Some(&CefString::from("16777216")));
+    // SSD HTTP disk cache (256 MB) + media cache (64 MB) for faster repeat page loads with minimal RAM impact
+    cmd.append_switch_with_value(Some(&CefString::from("disk-cache-size")), Some(&CefString::from("268435456")));
+    cmd.append_switch_with_value(Some(&CefString::from("media-cache-size")), Some(&CefString::from("67108864")));
 
     // Kill noisy CEF disk log spam & debug stack-trace overhead
     cmd.append_switch_with_value(Some(&CefString::from("log-severity")), Some(&CefString::from("error")));

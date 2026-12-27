@@ -251,17 +251,17 @@
       }
     });
     function attachChatObserver() {
-      if (observedTarget && observedTarget.isConnected) return;
+      const isFallbackRoot = observedTarget === document.body || observedTarget === document.documentElement;
+      if (observedTarget && observedTarget.isConnected && !isFallbackRoot) return;
       const chatRoot =
         document.querySelector('.chat-scrollable-area__message-container') ||
         document.querySelector('[role="log"]') ||
-        document.querySelector('#chatroom-messages') ||
-        document.body ||
-        document.documentElement;
-      if (chatRoot && chatRoot !== observedTarget) {
+        document.querySelector('#chatroom-messages');
+      const target = chatRoot || document.body || document.documentElement;
+      if (target && target !== observedTarget) {
         obs.disconnect();
-        obs.observe(chatRoot, { childList: true, subtree: true });
-        observedTarget = chatRoot;
+        obs.observe(target, { childList: true, subtree: true });
+        observedTarget = target;
       }
     }
     attachChatObserver();

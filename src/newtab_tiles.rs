@@ -35,7 +35,7 @@ pub fn load_tiles() -> Vec<QuickTile> {
 
 pub fn save_tiles(tiles: &[QuickTile]) {
     if let Ok(json) = serde_json::to_string_pretty(tiles) {
-        let _ = fs::write(tiles_path(), json);
+        let _ = crate::settings::atomic_write(&tiles_path(), json.as_bytes());
     }
 }
 

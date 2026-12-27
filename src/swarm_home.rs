@@ -35,6 +35,7 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
     let (accent, accent_soft) = theme_accent(&settings.theme);
     let bg = bg_color(&settings.theme);
     let s_base = search_base(&settings.search_engine);
+    let version = env!("CARGO_PKG_VERSION");
 
     let html = format!(
         r##"<!DOCTYPE html>
@@ -52,6 +53,7 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
     --text: #f3f4f6;
     --muted: #9ca3af;
     --accent: {accent};
+    --accent2: #53fc18;
     --accent-soft: {accent_soft};
     --ok: #22c55e;
     --bad: #ef4444;
@@ -306,7 +308,7 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
 <div class="ct-bg-layer" id="ctBgLayer"></div>
 <div class="ct-bg-scrim" id="ctBgScrim"></div>
   <header class="topbar">
-    <div class="brand"><img class="brand-avatar" src="http://127.0.0.1:{port}/assets/logo.png?token={token}" alt="xQc">Swarm <span class="juicer-tag" id="juicerTag" style="display:none">JUICER</span> <span class="muted" id="verLabel">v0.5.1</span></div>
+    <div class="brand"><img class="brand-avatar" src="http://127.0.0.1:{port}/assets/logo.png?token={token}" alt="xQc">Swarm <span class="juicer-tag" id="juicerTag" style="display:none">JUICER</span> <span class="muted" id="verLabel">v{version}</span></div>
     <nav class="nav" id="nav">
       <button data-tab="home" class="active">Home</button>
       <button data-tab="shields">Shields</button>
@@ -575,7 +577,7 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
             <div style="font-size:12px;color:var(--muted);" id="updStatusText">Checking...</div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
-            <span style="padding:4px 10px;border-radius:999px;background:rgba(255,255,255,0.06);border:1px solid var(--border);font-size:12px;font-weight:700;" id="updCurVer">v0.9.27</span>
+            <span style="padding:4px 10px;border-radius:999px;background:rgba(255,255,255,0.06);border:1px solid var(--border);font-size:12px;font-weight:700;" id="updCurVer">v{version}</span>
             <span style="font-size:12px;color:var(--muted);display:none;" id="updArrow">→</span>
             <span style="padding:4px 10px;border-radius:999px;background:rgba(145,70,255,0.18);border:1px solid rgba(145,70,255,0.5);color:#d8b4fe;font-size:12px;font-weight:700;display:none;" id="updNewVer"></span>
             <span style="padding:4px 10px;border-radius:999px;background:rgba(83,252,24,0.12);border:1px solid rgba(83,252,24,0.35);color:#86efac;font-size:11px;font-weight:700;display:none;" id="updFastBadge">⚡ Fast in-place update</span>
@@ -674,8 +676,13 @@ function renderTiles(tiles) {{
     a.href = t.url;
     a.onauxclick = (ev) => {{ if (ev.button === 1) {{ ev.preventDefault(); api('POST', '/api/tabs/new', {{ url: t.url, activate: false }}); }} }};
     const ch = (t.title || 'S').charAt(0).toUpperCase();
-    a.innerHTML = `<div class="tile-icon">${{ch}}</div><div class="tile-title"></div>`;
-    a.querySelector('.tile-title').textContent = t.title;
+    const icon = document.createElement('div');
+    icon.className = 'tile-icon';
+    icon.textContent = ch;
+    const ttl = document.createElement('div');
+    ttl.className = 'tile-title';
+    ttl.textContent = t.title;
+    a.append(icon, ttl);
     const del = document.createElement('button');
     del.className = 'tile-del'; del.textContent = '×';
     del.onclick = async (ev) => {{
@@ -956,9 +963,10 @@ function updateThemePreviewBox(themeName, ct) {{
   const bar = p.bar || '#100d1d';
   const bg = p.bg || '#07060d';
   const text = p.text || '#f3f4f6';
-  const src = p.bg_url === 'local'
+  const rawSrc = p.bg_url === 'local'
     ? `${{API}}/assets/theme_bg?token=${{encodeURIComponent(TOKEN)}}&v=${{p.bg_version || 0}}`
     : (p.bg_url || '');
+  const src = rawSrc.replace(/["'()\\]/g, '');
   const op = Math.min(95, Math.max(0, p.bg_opacity ?? 40)) / 100;
   const blur = (p.bg_blur || 0) > 0 ? `blur(${{p.bg_blur}}px)` : 'none';
 
@@ -1018,11 +1026,13 @@ function applyHomeCustomTheme(themeName, ct) {{
     return;
   }}
   document.documentElement.style.setProperty('--accent', ct.accent || '#9146ff');
+  document.documentElement.style.setProperty('--accent2', ct.accent2 || '#53fc18');
   document.documentElement.style.setProperty('--bg', ct.bg || '#07060d');
   document.documentElement.style.setProperty('--text', ct.text || '#f3f4f6');
-  const src = ct.bg_url === 'local'
+  const rawSrc = ct.bg_url === 'local'
     ? `${{API}}/assets/theme_bg?token=${{encodeURIComponent(TOKEN)}}&v=${{ct.bg_version || 0}}`
     : (ct.bg_url || '');
+  const src = rawSrc.replace(/["'()\\]/g, '');
   if (layer && scrim && src) {{
     layer.style.backgroundImage = `url("${{src}}")`;
     layer.style.filter = (ct.bg_blur || 0) > 0 ? `blur(${{ct.bg_blur}}px)` : 'none';
@@ -1324,12 +1334,11 @@ if (xqcQEl) {{
 let lastDlSig = '';
 async function refreshDownloadsLive() {{
   try {{
-    const s = await api('GET', '/api/state');
-    const dls = s.downloads || [];
+    const dls = await api('GET', '/api/downloads');
     const sig = JSON.stringify(dls);
     if (sig !== lastDlSig) {{
       lastDlSig = sig;
-      renderDownloads(dls);
+      renderDownloads(Array.isArray(dls) ? dls : []);
     }}
   }} catch (_) {{}}
 }}

@@ -89,7 +89,12 @@ pub fn check_github_release(repo: &str) -> Result<Option<UpdateInfo>, String> {
     }
 
     let api_url = format!("https://api.github.com/repos/{repo}/releases/latest");
-    let resp = ureq::get(&api_url)
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(15))
+        .build();
+    let resp = agent
+        .get(&api_url)
         .set("User-Agent", &format!("SwarmBrowser/{CURRENT_VERSION}"))
         .set("Accept", "application/vnd.github+json")
         .call()
@@ -147,7 +152,12 @@ pub fn check_github_release(repo: &str) -> Result<Option<UpdateInfo>, String> {
 /// Streams the update file in 64 KB chunks while updating live progress/speed.
 pub fn download_with_progress(url: &str, filename: &str, mode: &str, version: &str) -> Result<PathBuf, String> {
     set_progress("downloading", 0, 0, 0, mode, &format!("Connecting to download v{version}..."));
-    let resp = ureq::get(url)
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(10))
+        .timeout_read(std::time::Duration::from_secs(30))
+        .build();
+    let resp = agent
+        .get(url)
         .set("User-Agent", &format!("SwarmBrowser/{CURRENT_VERSION}"))
         .call()
         .map_err(|e| format!("Download failed: {e}"))?;
@@ -188,6 +198,10 @@ pub fn download_with_progress(url: &str, filename: &str, mode: &str, version: &s
         }
     }
     file.flush().map_err(|e| format!("Flush error: {e}"))?;
+    if downloaded == 0 || (total > 0 && downloaded != total) {
+        let _ = std::fs::remove_file(&dest);
+        return Err(format!("Incomplete download ({downloaded}/{total} bytes). Please retry."));
+    }
     let secs = started.elapsed().as_secs_f64().max(0.05);
     set_progress(
         "applying",

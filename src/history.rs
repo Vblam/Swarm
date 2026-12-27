@@ -17,6 +17,7 @@ pub struct HistoryEntry {
 pub struct HistoryStore {
     pub entries: Vec<HistoryEntry>,
     path: PathBuf,
+    dirty: bool,
 }
 
 impl HistoryStore {
@@ -26,11 +27,19 @@ impl HistoryStore {
             .ok()
             .and_then(|s| serde_json::from_str::<Vec<HistoryEntry>>(&s).ok())
             .unwrap_or_default();
-        Self { entries, path }
+        Self {
+            entries,
+            path,
+            dirty: false,
+        }
     }
 
     pub fn record(&mut self, url: &str, title: &str) {
-        if url.starts_with("swarm://") || url.is_empty() || url == "about:blank" {
+        if url.starts_with("swarm://")
+            || url.is_empty()
+            || url == "about:blank"
+            || url.starts_with("http://127.0.0.1:")
+        {
             return;
         }
         let clean_title = if title.trim().is_empty() { url } else { title.trim() };
@@ -65,22 +74,37 @@ impl HistoryStore {
         if self.entries.len() > 1500 {
             self.entries.truncate(1500);
         }
-        self.save();
+        self.dirty = true;
     }
 
     pub fn delete(&mut self, id: &str) {
+        let before = self.entries.len();
         self.entries.retain(|e| e.id != id);
-        self.save();
+        if self.entries.len() != before {
+            self.dirty = true;
+        }
     }
 
     pub fn clear(&mut self) {
-        self.entries.clear();
-        self.save();
+        if !self.entries.is_empty() {
+            self.entries.clear();
+            self.dirty = true;
+        }
     }
 
-    pub fn save(&self) {
-        if let Ok(json) = serde_json::to_string(&self.entries) {
-            let _ = fs::write(&self.path, json);
+    pub fn take_dirty_json(&mut self) -> Option<(PathBuf, String)> {
+        if !self.dirty {
+            return None;
+        }
+        self.dirty = false;
+        serde_json::to_string(&self.entries)
+            .ok()
+            .map(|json| (self.path.clone(), json))
+    }
+
+    pub fn save_if_dirty(&mut self) {
+        if let Some((path, json)) = self.take_dirty_json() {
+            let _ = crate::settings::atomic_write(&path, json.as_bytes());
         }
     }
 }

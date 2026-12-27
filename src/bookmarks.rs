@@ -44,7 +44,7 @@ pub fn load_bookmarks() -> Vec<BookmarkItem> {
 
 pub fn save_bookmarks(items: &[BookmarkItem]) {
     if let Ok(json) = serde_json::to_string_pretty(items) {
-        let _ = fs::write(bookmarks_path(), json);
+        let _ = crate::settings::atomic_write(&bookmarks_path(), json.as_bytes());
     }
 }
 

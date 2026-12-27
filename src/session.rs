@@ -28,6 +28,6 @@ pub fn load_session() -> Vec<SavedTab> {
 
 pub fn save_session(tabs: &[SavedTab]) {
     if let Ok(json) = serde_json::to_string_pretty(tabs) {
-        let _ = fs::write(session_path(), json);
+        let _ = crate::settings::atomic_write(&session_path(), json.as_bytes());
     }
 }

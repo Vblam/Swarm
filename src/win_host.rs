@@ -39,12 +39,12 @@ mod imp {
         BringWindowToTop, CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow,
         GetClientRect, GetWindowLongW, GetWindowRect, IsIconic, IsZoomed, LoadCursorW, LoadImageW,
         RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowLongW,
-        SetWindowPos, SetWindowsHookExW, ShowWindow, CW_USEDEFAULT, GWL_STYLE, HHOOK,
-        HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE,
-        LR_LOADFROMFILE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOW, WH_KEYBOARD,
-        WM_DESTROY, WM_ERASEBKGND, WM_SETICON, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
-        WS_VISIBLE,
+        SetWindowPos, SetWindowsHookExW, ShowWindow, UnhookWindowsHookEx, CW_USEDEFAULT, GWL_STYLE,
+        HHOOK, HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDC_ARROW, IMAGE_ICON,
+        LR_DEFAULTSIZE, LR_LOADFROMFILE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOW,
+        WH_KEYBOARD, WM_DESTROY, WM_ERASEBKGND, WM_SETICON, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN,
+        WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
 
     static KEY_HOOK: AtomicIsize = AtomicIsize::new(0);
@@ -132,7 +132,7 @@ mod imp {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
-        let hook = KEY_HOOK.load(Ordering::SeqCst) as HHOOK;
+        let hook = KEY_HOOK.load(Ordering::Relaxed) as HHOOK;
         // Only handle key-down events (bit 31 of lparam == 0)
         if code >= 0 && (lparam & (1isize << 31)) == 0 {
             let vk = wparam as u16;
@@ -181,7 +181,7 @@ mod imp {
                 Some(UiCommand::Reload)
             } else if !ctrl && !alt && vk == VK_F11 {
                 Some(UiCommand::ToggleFullscreen)
-            } else if !ctrl && !alt && !shift && vk == VK_ESCAPE && IS_FULLSCREEN.load(Ordering::SeqCst) {
+            } else if !ctrl && !alt && !shift && vk == VK_ESCAPE && IS_FULLSCREEN.load(Ordering::Acquire) {
                 Some(UiCommand::ExitFullscreen)
             } else {
                 None
@@ -206,12 +206,17 @@ mod imp {
         match msg {
             WM_ERASEBKGND => 1,
             WM_SIZE => {
-                if !IN_FS_TRANSITION.load(Ordering::SeqCst) {
+                // Skip SIZE_MINIMIZED (wparam == 1) so CEF isn't forced to resize to 200x200 when minimized
+                if wparam != 1 && !IN_FS_TRANSITION.load(Ordering::Acquire) {
                     layout_children(hwnd as isize);
                 }
                 0
             }
             WM_DESTROY => {
+                let hook = KEY_HOOK.swap(0, Ordering::AcqRel) as HHOOK;
+                if !hook.is_null() {
+                    let _ = UnhookWindowsHookEx(hook);
+                }
                 cef::quit_message_loop();
                 0
             }
