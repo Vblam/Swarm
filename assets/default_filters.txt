@@ -85,6 +85,7 @@
 ||science.twitch.tv^
 ||edge.ads.twitch.tv^
 ! Updated YouTube ad endpoints
+@@||static.doubleclick.net/instream/ad_status.js$script,domain=youtube.com|youtube-nocookie.com
 ||youtube.com/api/stats/ads^
 ||youtube.com/pagead/^
 ||youtube.com/ptracking^

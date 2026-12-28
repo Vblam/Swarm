@@ -1500,6 +1500,15 @@ wrap_resource_request_handler! {
                 return ReturnValue::CONTINUE;
             }
 
+            // Allow YouTube's ad_status.js probe so window.google_ad_status = 1 is set cleanly
+            // instead of aborting with ERR_BLOCKED_BY_CLIENT and triggering the anti-adblock wall.
+            if (host_matches(src_host, "youtube.com") || host_matches(src_host, "youtube-nocookie.com"))
+                && host_matches(url_host, "doubleclick.net")
+                && contains_ascii_ci(&url, "/instream/ad_status.js")
+            {
+                return ReturnValue::CONTINUE;
+            }
+
             let rt_str = map_resource_type(req_type);
             let check_wl = adblock_engine::has_whitelist_fast();
             if let Ok(engine) = self.rt.adblock.lock() {
@@ -1899,7 +1908,7 @@ wrap_load_handler! {
                 return;
             }
             let host = adblock_engine::extract_host_slice(&url);
-            let is_yt = host_matches(host, "youtube.com");
+            let is_yt = host_matches(host, "youtube.com") || host_matches(host, "youtube-nocookie.com");
             let is_tw = host_matches(host, "twitch.tv");
             let (enable_adblock, enable_tw_ad, force_dark) = self
                 .rt
@@ -2076,7 +2085,8 @@ wrap_load_handler! {
 fn inject_twitch_embed_scripts(rt: &SharedRuntime, frame: &mut Frame, url: &str) {
     let is_tw_chat = url.contains("twitch.tv/embed/") && url.contains("/chat");
     let is_tw_player = url.contains("player.twitch.tv/");
-    if !is_tw_chat && !is_tw_player {
+    let is_yt_embed = url.contains("youtube.com/embed/") || url.contains("youtube-nocookie.com/embed/");
+    if !is_tw_chat && !is_tw_player && !is_yt_embed {
         return;
     }
     let Ok((enable_seventv, enable_adblock, enable_tw_ad)) = rt.app_state.lock().map(|st| {
@@ -2097,6 +2107,11 @@ fn inject_twitch_embed_scripts(rt: &SharedRuntime, frame: &mut Frame, url: &str)
         let tw_cs = CefString::from(privacy::TWITCH_ADBLOCK_SCRIPT);
         let tw_url = CefString::from("swarm://tw_adblock.js");
         frame.execute_java_script(Some(&tw_cs), Some(&tw_url), 0);
+    }
+    if is_yt_embed && enable_adblock {
+        let yt_cs = CefString::from(privacy::YOUTUBE_ADBLOCK_SCRIPT);
+        let yt_url = CefString::from("swarm://yt_adblock_embed.js");
+        frame.execute_java_script(Some(&yt_cs), Some(&yt_url), 0);
     }
 }
 
