@@ -302,23 +302,50 @@ mod imp {
         }
     }
 
+    static LAST_GOOD_W: AtomicI32 = AtomicI32::new(1340);
+    static LAST_GOOD_H: AtomicI32 = AtomicI32::new(840);
+
     pub fn client_size(parent_hwnd: isize) -> (i32, i32) {
         if parent_hwnd == 0 {
-            return (1340, 840);
+            return (
+                LAST_GOOD_W.load(Ordering::Relaxed).max(200),
+                LAST_GOOD_H.load(Ordering::Relaxed).max(200),
+            );
         }
         unsafe {
+            let hwnd = parent_hwnd as HWND;
+            if IsIconic(hwnd) != 0 {
+                return (
+                    LAST_GOOD_W.load(Ordering::Relaxed).max(200),
+                    LAST_GOOD_H.load(Ordering::Relaxed).max(200),
+                );
+            }
             let mut rc = RECT {
                 left: 0,
                 top: 0,
-                right: 1340,
-                bottom: 840,
+                right: 0,
+                bottom: 0,
             };
-            let _ = GetClientRect(parent_hwnd as HWND, &mut rc);
-            ((rc.right - rc.left).max(200), (rc.bottom - rc.top).max(200))
+            if GetClientRect(hwnd, &mut rc) != 0 {
+                let w = rc.right - rc.left;
+                let h = rc.bottom - rc.top;
+                if w >= 200 && h >= 200 {
+                    LAST_GOOD_W.store(w, Ordering::Relaxed);
+                    LAST_GOOD_H.store(h, Ordering::Relaxed);
+                    return (w, h);
+                }
+            }
+            (
+                LAST_GOOD_W.load(Ordering::Relaxed).max(200),
+                LAST_GOOD_H.load(Ordering::Relaxed).max(200),
+            )
         }
     }
 
     pub fn layout_children(parent_hwnd: isize) {
+        if parent_hwnd != 0 && unsafe { IsIconic(parent_hwnd as HWND) != 0 } {
+            return;
+        }
         let (w, h) = client_size(parent_hwnd);
         let hide_chrome = HIDE_CHROME_FS.load(Ordering::SeqCst);
         let ch = if hide_chrome { 0 } else { current_chrome_height() };
@@ -460,6 +487,9 @@ mod imp {
             *g = if clamped > 0 { rect } else { None };
         }
         let parent = PARENT_HWND.load(Ordering::SeqCst);
+        if parent != 0 && unsafe { IsIconic(parent as HWND) != 0 } {
+            return;
+        }
         let (w, h) = client_size(parent);
         let ch = current_chrome_height();
         let chrome = CHROME_HWND.load(Ordering::SeqCst);

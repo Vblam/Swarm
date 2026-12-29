@@ -1357,8 +1357,40 @@ pub const VIDEO_KEYS_SCRIPT: &str = r#"(() => {
     }
   };
   if (IS_TWITCH) {
+    let savedTheatre = null;
+    let savedChatCollapsed = null;
+    const isTheatreActive = () => !!document.querySelector('.channel-root--watch-chat-theatre, .video-player__container--theatre, .theatre-mode, [data-test-selector="theatre-mode"]');
+    const isChatCollapsed = () => !!document.querySelector('.right-column--collapsed, [data-a-target="right-column__toggle-collapse-btn"][aria-label*="Expand" i]');
+    const snapshotTwitchLayout = () => {
+      if (document.hidden || document.fullscreenElement) return;
+      if (window.innerWidth < 700) return;
+      if (!document.querySelector('[data-a-target="player-theatre-mode-button"]')) return;
+      savedTheatre = isTheatreActive();
+      savedChatCollapsed = isChatCollapsed();
+    };
+    const restoreTwitchLayout = () => {
+      if (document.hidden || document.fullscreenElement) return;
+      if (window.innerWidth < 700) return;
+      if (savedTheatre === false && isTheatreActive()) {
+        const tb = document.querySelector('[data-a-target="player-theatre-mode-button"]');
+        if (tb) { try { tb.click(); } catch (_) {} }
+      }
+      if (savedChatCollapsed === false && isChatCollapsed()) {
+        const cb = document.querySelector('[data-a-target="right-column__toggle-collapse-btn"]');
+        if (cb) { try { cb.click(); } catch (_) {} }
+      }
+    };
     window.addEventListener('focus', markTwitchFocus, true);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) markTwitchFocus(); }, true);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        snapshotTwitchLayout();
+      } else {
+        markTwitchFocus();
+        setTimeout(restoreTwitchLayout, 180);
+        setTimeout(restoreTwitchLayout, 650);
+      }
+    }, true);
+    window.addEventListener('blur', snapshotTwitchLayout, true);
   }
 
   document.addEventListener('keydown', (e) => {
