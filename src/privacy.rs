@@ -825,7 +825,7 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
     el.textContent = msg;
     el.style.opacity = '1';
     clearTimeout(el.__t);
-    el.__t = setTimeout(() => { el.style.opacity = '0'; }, 2400);
+    el.__t = setTimeout(() => { el.style.opacity = '0'; }, 2200);
   };
 
   // Hide Twitch display / banner / mid-roll ad overlays
@@ -850,31 +850,39 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
   injectCss();
   document.addEventListener('DOMContentLoaded', injectCss, { once: true });
 
-  // Shared VAFT-style HLS interceptor source (runs both on window AND inside Twitch's blob Web Worker!)
+  // Updated VAFT-style HLS interceptor (parallel backup race, codec-matched selection, 120s cache, zero-stall swap)
   const WORKER_PATCH = `
     (function() {
       if (self.__swarmTwWorkerPatched) return;
       self.__swarmTwWorkerPatched = true;
-      const AD_SIGNIFIER = 'stitched-ad';
       const CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko';
-      const BACKUP_PROFILES = [
+      const FAST_PROFILES = [
         { playerType: 'popout', platform: 'web' },
-        { playerType: 'autoplay', platform: 'android' },
         { playerType: 'embed', platform: 'web' },
-        { playerType: 'mobile_web', platform: 'web' },
+        { playerType: 'autoplay', platform: 'android' },
+        { playerType: 'mobile_web', platform: 'web' }
+      ];
+      const FALLBACK_PROFILES = [
         { playerType: 'thunderdome', platform: 'web' },
         { playerType: 'site', platform: 'web' }
       ];
       const origFetch = self.fetch;
       let currentChannel = null;
       const backupCache = {};
+      const inFlight = {};
+      let lastAdToastAt = 0;
 
-      function notify(msg) {
+      function notify(msg, isAd) {
         try {
+          if (isAd) {
+            const now = Date.now();
+            if (now - lastAdToastAt < 8000) return;
+            lastAdToastAt = now;
+          }
           if (typeof self.postMessage === 'function' && !self.document) {
-            self.postMessage({ type: '__swarm_tw_ad', msg: msg });
+            self.postMessage({ type: '__swarm_tw_ad', msg: msg, isAd: !!isAd });
           } else if (self.__swarmTwNotify) {
-            self.__swarmTwNotify(msg);
+            self.__swarmTwNotify(msg, !!isAd);
           }
         } catch (_) {}
       }
@@ -882,11 +890,13 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
       function hasAds(text) {
         if (!text) return false;
         return (
-          text.includes(AD_SIGNIFIER) ||
+          text.includes('stitched-ad') ||
           text.includes('twitch-stitched-ad') ||
+          text.includes('twitch-ad-quartile') ||
           text.includes('AMAZON-AD') ||
           text.includes('X-TV-TWITCH-AD-URL') ||
-          text.includes('stitched_ad')
+          text.includes('stitched_ad') ||
+          text.includes('EXT-X-CUE-OUT')
         );
       }
 
@@ -910,93 +920,148 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
         return null;
       }
 
+      // Prefer highest-bandwidth H.264 (avc1) variant so swapping playlists never triggers a codec decoder reset/pause
       function pickBackupMediaUrl(masterText) {
         if (!masterText) return null;
         const lines = masterText.split(/\\r?\\n/);
-        let bestUrl = null;
-        let bestBw = -1;
+        let bestAvcUrl = null;
+        let bestAvcBw = -1;
+        let bestAnyUrl = null;
+        let bestAnyBw = -1;
         let pendingBw = 0;
+        let pendingAvc = false;
         for (let i = 0; i < lines.length; i++) {
           const line = lines[i].trim();
           if (line.startsWith('#EXT-X-STREAM-INF')) {
             const bm = line.match(/BANDWIDTH=(\\d+)/);
             pendingBw = bm ? parseInt(bm[1], 10) : 0;
+            pendingAvc = /CODECS="[^"]*avc1/i.test(line);
           } else if (line.startsWith('http://') || line.startsWith('https://')) {
-            if (pendingBw > bestBw) {
-              bestBw = pendingBw;
-              bestUrl = line;
+            if (pendingAvc && pendingBw > bestAvcBw) {
+              bestAvcBw = pendingBw;
+              bestAvcUrl = line;
+            }
+            if (pendingBw > bestAnyBw) {
+              bestAnyBw = pendingBw;
+              bestAnyUrl = line;
             }
             pendingBw = 0;
+            pendingAvc = false;
           }
         }
-        return bestUrl;
+        return bestAvcUrl || bestAnyUrl;
       }
 
-      async function fetchBackupToken(channel, playerType, platform) {
+      async function fetchWithTimeout(url, opts, ms) {
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, ms) : null;
         try {
-          const r = await origFetch('https://gql.twitch.tv/gql', {
-            method: 'POST',
-            credentials: 'omit',
-            headers: { 'Client-ID': CLIENT_ID, 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              operationName: 'PlaybackAccessToken',
-              extensions: {
-                persistedQuery: {
-                  version: 1,
-                  sha256Hash: '0828119ded1c13477966434e15800ff57ddacf13ba1911c129dc2200705b0712'
-                }
-              },
-              variables: {
-                isLive: true,
-                login: channel,
-                isVod: false,
-                vodID: '',
-                playerType: playerType,
-                platform: platform || 'web'
+          const merged = ctrl ? Object.assign({}, opts || {}, { signal: ctrl.signal }) : (opts || {});
+          return await origFetch(url, merged);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      }
+
+      async function probeProfile(channel, prof) {
+        const r = await fetchWithTimeout('https://gql.twitch.tv/gql', {
+          method: 'POST',
+          credentials: 'omit',
+          headers: { 'Client-ID': CLIENT_ID, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            operationName: 'PlaybackAccessToken',
+            extensions: {
+              persistedQuery: {
+                version: 1,
+                sha256Hash: '0828119ded1c13477966434e15800ff57ddacf13ba1911c129dc2200705b0712'
               }
-            })
-          });
-          if (!r.ok) return null;
-          const data = await r.json();
-          return data && data.data && data.data.streamPlaybackAccessToken;
-        } catch (_) { return null; }
+            },
+            variables: {
+              isLive: true,
+              login: channel,
+              isVod: false,
+              vodID: '',
+              playerType: prof.playerType,
+              platform: prof.platform || 'web'
+            }
+          })
+        }, 2800);
+        if (!r.ok) throw new Error('gql');
+        const data = await r.json();
+        const tok = data && data.data && data.data.streamPlaybackAccessToken;
+        if (!tok || !tok.value || !tok.signature) throw new Error('tok');
+        const masterUrl = 'https://usher.ttvnw.net/api/channel/hls/' + encodeURIComponent(channel) +
+          '.m3u8?allow_source=true&fast_bread=true&player_backend=mediaplayer&sig=' +
+          encodeURIComponent(tok.signature) + '&token=' + encodeURIComponent(tok.value) +
+          '&p=' + Math.floor(Math.random() * 999999);
+        const mr = await fetchWithTimeout(masterUrl, { credentials: 'omit' }, 2800);
+        if (!mr.ok) throw new Error('master');
+        const mt = await mr.text();
+        const mediaUrl = pickBackupMediaUrl(mt);
+        if (!mediaUrl) throw new Error('variant');
+        const vr = await fetchWithTimeout(mediaUrl, { credentials: 'omit' }, 2800);
+        if (!vr.ok) throw new Error('media');
+        const vt = await vr.text();
+        if (!vt.includes('#EXTINF') || hasAds(vt)) throw new Error('ads');
+        return { mediaUrl: mediaUrl, text: vt };
+      }
+
+      function raceProfiles(channel, profiles) {
+        return new Promise((resolve) => {
+          let pending = profiles.length;
+          let settled = false;
+          if (!pending) { resolve(null); return; }
+          for (const prof of profiles) {
+            probeProfile(channel, prof).then((res) => {
+              if (!settled && res) {
+                settled = true;
+                resolve(res);
+              }
+            }).catch(() => {
+              pending--;
+              if (!settled && pending <= 0) resolve(null);
+            });
+          }
+        });
       }
 
       async function getCleanBackupMediaPlaylist(channel) {
         const now = Date.now();
         const cached = backupCache[channel];
-        if (cached && cached.url && (now - cached.at) < 25000) {
+        if (cached && cached.url && (now - cached.at) < 120000) {
           try {
-            const cr = await origFetch(cached.url, { credentials: 'omit' });
+            const cr = await fetchWithTimeout(cached.url, { credentials: 'omit' }, 2500);
             if (cr.ok) {
               const ct = await cr.text();
-              if (ct.includes('#EXTINF') && !hasAds(ct)) return ct;
+              if (ct.includes('#EXTINF') && !hasAds(ct)) {
+                cached.at = now;
+                return ct;
+              }
             }
           } catch (_) {}
+          delete backupCache[channel];
         }
-        for (const prof of BACKUP_PROFILES) {
-          const tok = await fetchBackupToken(channel, prof.playerType, prof.platform);
-          if (!tok || !tok.value || !tok.signature) continue;
-          const masterUrl = 'https://usher.ttvnw.net/api/channel/hls/' + encodeURIComponent(channel) +
-            '.m3u8?allow_source=true&fast_bread=true&player_backend=mediaplayer&sig=' +
-            encodeURIComponent(tok.signature) + '&token=' + encodeURIComponent(tok.value) +
-            '&p=' + Math.floor(Math.random() * 999999);
-          try {
-            const mr = await origFetch(masterUrl, { credentials: 'omit' });
-            if (!mr.ok) continue;
-            const mt = await mr.text();
-            const mediaUrl = pickBackupMediaUrl(mt);
-            if (!mediaUrl) continue;
-            const vr = await origFetch(mediaUrl, { credentials: 'omit' });
-            if (!vr.ok) continue;
-            const vt = await vr.text();
-            if (vt.includes('#EXTINF') && !hasAds(vt)) {
-              backupCache[channel] = { url: mediaUrl, at: now };
-              return vt;
-            }
-          } catch (_) {}
+
+        if (inFlight[channel]) {
+          return await inFlight[channel];
         }
-        return null;
+
+        const p = (async () => {
+          let hit = await raceProfiles(channel, FAST_PROFILES);
+          if (!hit) hit = await raceProfiles(channel, FALLBACK_PROFILES);
+          if (hit) {
+            backupCache[channel] = { url: hit.mediaUrl, at: Date.now() };
+            return hit.text;
+          }
+          return null;
+        })();
+
+        inFlight[channel] = p;
+        try {
+          return await p;
+        } finally {
+          if (inFlight[channel] === p) delete inFlight[channel];
+        }
       }
 
       self.fetch = async function(input, init) {
@@ -1006,7 +1071,6 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
         if (url.includes('usher.ttvnw.net/api/channel/hls/')) {
           const ch = extractChannel(url);
           if (ch) currentChannel = ch;
-          // Never swap master playlist with a different format; ad segments live in media playlists.
           return resp;
         }
 
@@ -1018,7 +1082,7 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
               if (channel) {
                 const cleanMedia = await getCleanBackupMediaPlaylist(channel);
                 if (cleanMedia) {
-                  notify('Swarm Shield: Blocking Twitch ad...');
+                  notify('Swarm Shield: Blocking Twitch ad...', true);
                   return new Response(cleanMedia, {
                     status: 200,
                     statusText: 'OK',
@@ -1026,7 +1090,6 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
                   });
                 }
               }
-              // All backups had ads; return untouched playlist to avoid Error #3000 decode crash
               return resp;
             }
           } catch (_) {}
@@ -1036,7 +1099,11 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
     })();
   `;
 
-  window.__swarmTwNotify = toast;
+  let lastAdSwapAt = 0;
+  window.__swarmTwNotify = (msg, isAd) => {
+    if (isAd) lastAdSwapAt = Date.now();
+    toast(msg);
+  };
 
   // Apply directly on main window
   try { (0, eval)(WORKER_PATCH); } catch (_) {}
@@ -1048,8 +1115,7 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
       let wrapped = scriptURL;
       try {
         const s = typeof scriptURL === 'string' ? scriptURL : String(scriptURL || '');
-        const isModule = options && options.type === 'module';
-        if (!isModule && (s.startsWith('blob:') || s.includes('twitch') || s.includes('ttvnw') || s.includes('amazon-ivs'))) {
+        if (s.startsWith('blob:') || s.includes('twitch') || s.includes('ttvnw') || s.includes('amazon-ivs')) {
           const code = WORKER_PATCH + '\nimportScripts(' + JSON.stringify(s) + ');\n';
           const blob = new Blob([code], { type: 'application/javascript' });
           wrapped = URL.createObjectURL(blob);
@@ -1062,6 +1128,7 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
       try {
         w.addEventListener('message', (ev) => {
           if (ev && ev.data && ev.data.type === '__swarm_tw_ad') {
+            if (ev.data.isAd) lastAdSwapAt = Date.now();
             toast(ev.data.msg || 'Swarm Shield: Blocking Twitch ad...');
           }
         });
@@ -1072,8 +1139,22 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
     window.Worker = patchWorker;
   }
 
+  // Silence standalone client-side Twitch ad <video> nodes (media-amazon.com) without touching the real stream player
+  const silenceStandaloneAds = () => {
+    const vids = document.querySelectorAll('video');
+    for (const v of vids) {
+      const src = (v.currentSrc || v.src || '').toLowerCase();
+      if (src.includes('media-amazon.com') || src.includes('amazon-adsystem')) {
+        try {
+          v.muted = true;
+          v.pause();
+          v.style.visibility = 'hidden';
+        } catch (_) {}
+      }
+    }
+  };
+
   // Clear HLS PerformanceResourceTiming buffer periodically so long Twitch streams don't leak timing entries
-  // (Never delete React-managed chat DOM nodes — doing so crashes Twitch's chat reconciler!)
   setInterval(() => {
     try {
       if (performance && typeof performance.clearResourceTimings === 'function') {
@@ -1082,25 +1163,64 @@ pub const TWITCH_ADBLOCK_SCRIPT: &str = r#"(() => {
     } catch (_) {}
   }, 15000);
 
-  // Gentle auto-recovery if Twitch ever hits Error #3000 (10s cooldown so it never loops)
+  // Gentle stall & Error #3000 recovery (only when tab is visible; never interrupts healthy playback)
   let lastErrReload = 0;
+  let lastStallNudge = 0;
+  let lastVidTime = -1;
+  let stallTicks = 0;
   setInterval(() => {
-    if (document.hidden) return;
-    const vid = document.querySelector('video');
-    if (vid && vid.readyState >= 3 && !vid.error) return;
-    const overlay = document.querySelector('[data-a-target="player-overlay-content-gate"], .video-player__overlay');
-    if (!overlay || !(overlay.textContent || '').includes('Error #3000')) return;
-    const now = Date.now();
-    if (now - lastErrReload < 10000) return;
-    const btn = Array.from(overlay.querySelectorAll('button')).find(
-      (b) => (b.textContent || '').includes('Reload Player')
-    );
-    if (btn) {
-      lastErrReload = now;
-      toast('Swarm: Recovering player (Error #3000)...');
-      btn.click();
+    if (document.hidden) {
+      stallTicks = 0;
+      return;
     }
-  }, 2000);
+    silenceStandaloneAds();
+    const now = Date.now();
+
+    // Recover if Twitch hits Error #3000 (10s cooldown)
+    const overlay = document.querySelector('.video-player__overlay, [data-a-target="player-overlay-content-gate"]');
+    if (overlay && (overlay.textContent || '').includes('Error #3000') && (now - lastErrReload) > 10000) {
+      const btn = Array.from(overlay.querySelectorAll('button')).find(
+        (b) => (b.textContent || '').includes('Reload Player')
+      );
+      if (btn) {
+        lastErrReload = now;
+        toast('Swarm: Recovering player (Error #3000)...');
+        btn.click();
+        return;
+      }
+    }
+
+    // Recover from brief MediaSource stall after an ad-swap transition (only if unpaused & frozen >= 3s)
+    if ((now - lastAdSwapAt) < 15000 && (now - lastStallNudge) > 8000) {
+      const v = Array.from(document.querySelectorAll('video')).find((el) => {
+        const s = (el.currentSrc || el.src || '').toLowerCase();
+        return el.videoWidth > 0 && !s.includes('media-amazon.com');
+      });
+      if (v && !v.paused && !v.ended) {
+        if (Math.abs(v.currentTime - lastVidTime) < 0.02) {
+          stallTicks++;
+          if (stallTicks >= 2 && v.buffered && v.buffered.length > 0) {
+            const end = v.buffered.end(v.buffered.length - 1);
+            if (end - v.currentTime > 0.4) {
+              try {
+                v.currentTime = Math.max(v.currentTime + 0.25, end - 0.6);
+                v.play().catch(() => {});
+                lastStallNudge = now;
+                stallTicks = 0;
+              } catch (_) {}
+            }
+          }
+        } else {
+          lastVidTime = v.currentTime;
+          stallTicks = 0;
+        }
+      } else {
+        stallTicks = 0;
+      }
+    } else {
+      stallTicks = 0;
+    }
+  }, 1500);
 })();"#;
 
 pub const FORCE_DARK_APPLY_SCRIPT: &str = r#"(() => {
