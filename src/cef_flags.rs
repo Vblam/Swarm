@@ -40,8 +40,8 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
         );
     }
 
-    // Parallel rasterization threads for silky 144Hz+ scrolling and page paint
-    cmd.append_switch_with_value(Some(&CefString::from("num-raster-threads")), Some(&CefString::from("4")));
+    // Balanced raster threads (2 keeps GPU OOP rasterization smooth without 4x tile buffer bloat)
+    cmd.append_switch_with_value(Some(&CefString::from("num-raster-threads")), Some(&CefString::from("2")));
 
     // Fast HTTP/3 QUIC networking & disable tracking ping beacons
     cmd.append_switch(Some(&CefString::from("enable-quic")));
@@ -53,17 +53,17 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
         Some(&CefString::from(proc_limit.to_string().as_str())),
     );
 
-    // Smooth V8 memory profile (16 MB young-gen semi-space cuts micro-stutters on Twitch/YouTube/X)
+    // Balanced V8 memory profile (8 MB young-gen semi-space keeps Twitch/YouTube smooth while halving nursery RAM)
     cmd.append_switch_with_value(
         Some(&CefString::from("js-flags")),
         Some(&CefString::from(
-            format!("--max-old-space-size={js_heap} --max-semi-space-size=16").as_str(),
+            format!("--max-old-space-size={js_heap} --max-semi-space-size=8").as_str(),
         )),
     );
 
-    // SSD HTTP disk cache (256 MB) + media cache (64 MB) for faster repeat page loads with minimal RAM impact
-    cmd.append_switch_with_value(Some(&CefString::from("disk-cache-size")), Some(&CefString::from("268435456")));
-    cmd.append_switch_with_value(Some(&CefString::from("media-cache-size")), Some(&CefString::from("67108864")));
+    // Balanced SSD HTTP disk cache (128 MB) + media cache (24 MB) to curb in-memory cache/buffer growth
+    cmd.append_switch_with_value(Some(&CefString::from("disk-cache-size")), Some(&CefString::from("134217728")));
+    cmd.append_switch_with_value(Some(&CefString::from("media-cache-size")), Some(&CefString::from("25165824")));
 
     // Kill noisy CEF disk log spam & debug stack-trace overhead
     cmd.append_switch_with_value(Some(&CefString::from("log-severity")), Some(&CefString::from("error")));

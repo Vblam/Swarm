@@ -532,7 +532,8 @@ fn sleep_tab_on_ui(rt: &SharedRuntime, id: u64) {
         if st.active_tab_id == id {
             false
         } else if let Some(t) = st.tabs.iter().find(|t| t.id == id) {
-            !t.sleeping && !t.url.starts_with("http://127.0.0.1:") && !t.url.starts_with("swarm://")
+            let is_multi = t.url.contains("/multi") || t.url.starts_with("swarm://multi");
+            !t.sleeping && !is_multi
         } else {
             false
         }
@@ -575,7 +576,7 @@ fn sweep_idle_tabs_on_ui(rt: &SharedRuntime, force_game_mode: bool) {
                 if t.id == active_id || t.sleeping || t.pinned || t.has_audio {
                     return false;
                 }
-                if t.url.starts_with("http://127.0.0.1:") || t.url.starts_with("swarm://") {
+                if t.url.contains("/multi") || t.url.starts_with("swarm://multi") {
                     return false;
                 }
                 let lower = t.url.to_lowercase();
@@ -806,7 +807,11 @@ fn close_tab_on_ui(rt: &SharedRuntime, id: u64) {
     if need_new_tab {
         spawn_tab_on_ui(rt, None, true);
     } else if let Some(hwnd) = next_active_hwnd {
+        let active_id = rt.app_state.lock().ok().map(|s| s.active_tab_id).unwrap_or(0);
         win_host::show_active_tab(hwnd);
+        if active_id != 0 {
+            sync_hidden_tabs(rt, active_id);
+        }
         persist_session(&rt.app_state);
     } else {
         let active_id = rt.app_state.lock().ok().map(|s| s.active_tab_id).unwrap_or(0);
@@ -2216,8 +2221,14 @@ wrap_life_span_handler! {
 
             if is_active {
                 win_host::show_active_tab(hwnd);
+                if let Some(host) = b.host() {
+                    host.was_hidden(0);
+                }
             } else {
                 win_host::hide_hwnd(hwnd);
+                if let Some(host) = b.host() {
+                    host.was_hidden(1);
+                }
             }
             notify_chrome_refresh(&self.rt);
         }

@@ -71,6 +71,8 @@ pub struct BrowserSettings {
     #[serde(default)]
     pub smooth_v40_migrated: bool,
     #[serde(default)]
+    pub ram_v44_migrated: bool,
+    #[serde(default)]
     pub ui_sounds_enabled: bool,
     #[serde(default = "default_ui_sounds_volume")]
     pub ui_sounds_volume: u8,
@@ -109,8 +111,8 @@ impl Default for BrowserSettings {
 
         Self {
             gpu_backend: "d3d11".to_string(),
-            renderer_process_limit: 4,
-            js_heap_limit_mb: 768,
+            renderer_process_limit: 3,
+            js_heap_limit_mb: 512,
             hardware_video_decode: true,
             tab_sleep_minutes: 5,
             enable_adblock: true,
@@ -149,6 +151,7 @@ impl Default for BrowserSettings {
             ram_v26_migrated: true,
             smooth_v35_migrated: true,
             smooth_v40_migrated: true,
+            ram_v44_migrated: true,
             ui_sounds_enabled: false,
             ui_sounds_volume: 35,
             ui_sounds_pack: "soft".to_string(),
@@ -248,6 +251,16 @@ pub fn load_settings() -> BrowserSettings {
                     parsed.renderer_process_limit = 4;
                 }
                 parsed.smooth_v40_migrated = true;
+                changed = true;
+            }
+            if !parsed.ram_v44_migrated {
+                if parsed.js_heap_limit_mb >= 768 {
+                    parsed.js_heap_limit_mb = 512;
+                }
+                if parsed.renderer_process_limit >= 4 {
+                    parsed.renderer_process_limit = 3;
+                }
+                parsed.ram_v44_migrated = true;
                 changed = true;
             }
             if changed {
