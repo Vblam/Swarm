@@ -131,6 +131,51 @@ mod win_stats {
         }
     }
 
+    #[inline]
+    fn exe_matches_ascii_ci(buf: &[u16; 260], target_lower: &str) -> bool {
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let tb = target_lower.as_bytes();
+        if len != tb.len() {
+            return false;
+        }
+        buf[..len].iter().zip(tb.iter()).all(|(&a, &b)| {
+            let lower = if (b'A' as u16..=b'Z' as u16).contains(&a) {
+                a + 32
+            } else {
+                a
+            };
+            lower == (b as u16)
+        })
+    }
+
+    pub fn is_any_process_running(names_lower: &[&str]) -> bool {
+        if names_lower.is_empty() {
+            return false;
+        }
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snap == INVALID_HANDLE_VALUE || snap == 0 {
+                return false;
+            }
+            let mut found = false;
+            let mut entry: ProcessEntry32W = std::mem::zeroed();
+            entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
+            if Process32FirstW(snap, &mut entry) != 0 {
+                loop {
+                    if names_lower.iter().any(|n| exe_matches_ascii_ci(&entry.sz_exe_file, n)) {
+                        found = true;
+                        break;
+                    }
+                    if Process32NextW(snap, &mut entry) == 0 {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+            found
+        }
+    }
+
     pub fn trim_swarm_working_sets() {
         for_each_swarm_pid(|pid| unsafe {
             let hproc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA, 0, pid);
@@ -172,9 +217,14 @@ mod win_stats {
 }
 
 #[cfg(windows)]
-pub use win_stats::trim_swarm_working_sets;
+pub use win_stats::{is_any_process_running, trim_swarm_working_sets};
 #[cfg(windows)]
 use win_stats::sample_swarm_ram_mb;
+
+#[cfg(not(windows))]
+pub fn is_any_process_running(_names_lower: &[&str]) -> bool {
+    false
+}
 
 #[cfg(not(windows))]
 pub fn trim_swarm_working_sets() {}

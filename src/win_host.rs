@@ -777,6 +777,55 @@ mod imp {
             hide_hwnd(prev);
         }
     }
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: isize,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> isize;
+    }
+
+    pub fn open_external_url(url: &str) {
+        use std::sync::{Mutex, OnceLock};
+        use std::time::{Duration, Instant};
+
+        let trimmed = url.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        static LAST_LAUNCH: OnceLock<Mutex<Option<(String, Instant)>>> = OnceLock::new();
+        let lock = LAST_LAUNCH.get_or_init(|| Mutex::new(None));
+        if let Ok(mut guard) = lock.lock() {
+            let now = Instant::now();
+            if let Some((ref prev_url, prev_time)) = *guard {
+                if prev_url == trimmed && now.duration_since(prev_time) < Duration::from_millis(1500) {
+                    return;
+                }
+            }
+            *guard = Some((trimmed.to_string(), now));
+        }
+
+        let target = trimmed.to_string();
+        std::thread::spawn(move || {
+            let op: Vec<u16> = "open\0".encode_utf16().collect();
+            let file: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
+            unsafe {
+                let _ = ShellExecuteW(
+                    0,
+                    op.as_ptr(),
+                    file.as_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    1, // SW_SHOWNORMAL
+                );
+            }
+        });
+    }
 }
 
 #[cfg(not(windows))]
@@ -794,6 +843,7 @@ mod imp {
     pub fn destroy_child_hwnd(_hwnd: isize) {}
     pub fn hide_hwnd(_hwnd: isize) {}
     pub fn show_active_tab(_hwnd: isize) {}
+    pub fn open_external_url(_url: &str) {}
 }
 
 pub use imp::*;

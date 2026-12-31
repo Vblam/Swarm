@@ -1453,6 +1453,9 @@ wrap_resource_request_handler! {
                 || url.starts_with("chrome://")
                 || url.starts_with("devtools://")
                 || url.starts_with("http://127.0.0.1:")
+                || url.starts_with("https://127.0.0.1:")
+                || url.starts_with("ws://127.0.0.1:")
+                || url.starts_with("wss://127.0.0.1:")
             {
                 return ReturnValue::CONTINUE;
             }
@@ -1527,6 +1530,27 @@ wrap_resource_request_handler! {
                 }
             }
             ReturnValue::CONTINUE
+        }
+
+        fn on_protocol_execution(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            allow_os_execution: Option<&mut i32>,
+        ) {
+            if self.is_chrome {
+                return;
+            }
+            if let Some(req) = request {
+                let url = CefString::from(&req.url()).to_string();
+                if is_external_protocol_url(&url) {
+                    if let Some(allow) = allow_os_execution {
+                        *allow = 0;
+                    }
+                    win_host::open_external_url(&url);
+                }
+            }
         }
     }
 }
@@ -2120,6 +2144,169 @@ fn inject_twitch_embed_scripts(rt: &SharedRuntime, frame: &mut Frame, url: &str)
     }
 }
 
+/// Returns true for custom desktop-app URL schemes (e.g. `discord://`, `steam://`,
+/// `spotify:`, `gg.cliffside.catchthat://`, `vscode://`, `mailto:`) that Windows
+/// should open in their registered app instead of failing with ERR_UNKNOWN_URL_SCHEME.
+fn is_external_protocol_url(url: &str) -> bool {
+    let Some((raw_scheme, rest)) = url.split_once(':') else {
+        return false;
+    };
+    if raw_scheme.len() < 2 || raw_scheme.len() > 64 || rest.is_empty() {
+        return false;
+    }
+    let bytes = raw_scheme.as_bytes();
+    if !bytes[0].is_ascii_alphabetic()
+        || !bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    {
+        return false;
+    }
+    let scheme = raw_scheme.to_ascii_lowercase();
+    !matches!(
+        scheme.as_str(),
+        "http"
+            | "https"
+            | "about"
+            | "blob"
+            | "data"
+            | "file"
+            | "chrome"
+            | "chrome-extension"
+            | "devtools"
+            | "javascript"
+            | "view-source"
+            | "swarm"
+            | "ws"
+            | "wss"
+            | "ftp"
+            | "filesystem"
+            | "cid"
+            | "uuid-in-package"
+            // Block dangerous Windows shell/script schemes from untrusted web pages
+            | "vbscript"
+            | "jscript"
+            | "ms-msdt"
+            | "search-ms"
+            | "search"
+            | "ms-cxh"
+            | "ms-cxh-full"
+            | "shell"
+            | "cmd"
+            | "powershell"
+            | "mshta"
+            | "mhtml"
+            | "res"
+            | "hcp"
+            | "its"
+            | "mk"
+    )
+}
+
+/// If a web URL belongs to a desktop app that is currently running on Windows,
+/// return its native deep-link URI so Swarm hands it off to the open app.
+/// Deliberately leaves OAuth/login/API/developer routes in the browser.
+fn running_app_deep_link(url: &str) -> Option<String> {
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return None;
+    }
+    let parsed = url::Url::parse(url).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    let path = parsed.path();
+
+    // Discord (channels, invites, events, user profiles — never oauth2/login/api/developers)
+    if host == "discord.gg" {
+        let code = path.trim_matches('/');
+        if !code.is_empty()
+            && !code.contains('/')
+            && stats::is_any_process_running(&["discord.exe", "discordptb.exe", "discordcanary.exe"])
+        {
+            return Some(format!("discord://-/invite/{code}"));
+        }
+        return None;
+    }
+    if matches!(
+        host.as_str(),
+        "discord.com" | "www.discord.com" | "ptb.discord.com" | "canary.discord.com" | "discordapp.com"
+    ) {
+        let lower_path = path.to_ascii_lowercase();
+        let is_app_route = lower_path.starts_with("/channels/")
+            || lower_path.starts_with("/invite/")
+            || lower_path.starts_with("/events/")
+            || lower_path.starts_with("/users/");
+        if is_app_route
+            && stats::is_any_process_running(&["discord.exe", "discordptb.exe", "discordcanary.exe"])
+        {
+            let suffix = match parsed.query() {
+                Some(q) if !q.is_empty() => format!("{path}?{q}"),
+                _ => path.to_string(),
+            };
+            return Some(format!("discord://-{suffix}"));
+        }
+        return None;
+    }
+
+    // Spotify (tracks, albums, playlists, artists, episodes, shows)
+    if host == "open.spotify.com" {
+        let mut segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        if segs.first().is_some_and(|s| s.starts_with("intl-")) {
+            segs.remove(0);
+        }
+        if segs.len() >= 2
+            && matches!(
+                segs[0],
+                "track" | "album" | "playlist" | "artist" | "episode" | "show" | "user"
+            )
+            && stats::is_any_process_running(&["spotify.exe"])
+        {
+            return Some(format!("spotify:{}:{}", segs[0], segs[1]));
+        }
+        return None;
+    }
+
+    // Steam (store pages & community profiles/workshop)
+    if host == "store.steampowered.com" || host == "steamcommunity.com" {
+        let lower_path = path.to_ascii_lowercase();
+        let is_steam_route = lower_path.starts_with("/app/")
+            || lower_path.starts_with("/sub/")
+            || lower_path.starts_with("/bundle/")
+            || lower_path.starts_with("/id/")
+            || lower_path.starts_with("/profiles/")
+            || lower_path.starts_with("/sharedfiles/")
+            || lower_path.starts_with("/workshop/");
+        if is_steam_route && stats::is_any_process_running(&["steam.exe"]) {
+            return Some(format!("steam://openurl/{url}"));
+        }
+        return None;
+    }
+
+    // Telegram (invites & public channels/handles)
+    if host == "t.me" || host == "telegram.me" {
+        let trimmed = path.trim_matches('/');
+        if !trimmed.is_empty() && stats::is_any_process_running(&["telegram.exe"]) {
+            if let Some(hash) = trimmed.strip_prefix('+') {
+                if !hash.is_empty() {
+                    return Some(format!("tg://join?invite={hash}"));
+                }
+            } else if let Some(hash) = trimmed.strip_prefix("joinchat/") {
+                if !hash.is_empty() {
+                    return Some(format!("tg://join?invite={hash}"));
+                }
+            } else if !trimmed.contains('/')
+                && !matches!(
+                    trimmed.to_ascii_lowercase().as_str(),
+                    "s" | "c" | "addstickers" | "proxy" | "socks" | "share" | "iv"
+                )
+            {
+                return Some(format!("tg://resolve?domain={trimmed}"));
+            }
+        }
+        return None;
+    }
+
+    None
+}
+
 wrap_request_handler! {
     struct SwarmRequestHandler {
         rt: SharedRuntime,
@@ -2127,6 +2314,35 @@ wrap_request_handler! {
     }
 
     impl RequestHandler {
+        fn on_before_browse(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _user_gesture: i32,
+            _is_redirect: i32,
+        ) -> i32 {
+            if self.is_chrome {
+                return 0;
+            }
+            let Some(req) = request else {
+                return 0;
+            };
+            let url = CefString::from(&req.url()).to_string();
+            if is_external_protocol_url(&url) {
+                win_host::open_external_url(&url);
+                return 1;
+            }
+            let is_main = frame.map(|f| f.is_main() != 0).unwrap_or(true);
+            if is_main {
+                if let Some(deep_link) = running_app_deep_link(&url) {
+                    win_host::open_external_url(&deep_link);
+                    return 1;
+                }
+            }
+            0
+        }
+
         fn resource_request_handler(
             &self,
             _browser: Option<&mut Browser>,
@@ -2158,6 +2374,14 @@ wrap_request_handler! {
                 return 0;
             };
             let target = url_cs.to_string();
+            if is_external_protocol_url(&target) {
+                win_host::open_external_url(&target);
+                return 1;
+            }
+            if let Some(deep_link) = running_app_deep_link(&target) {
+                win_host::open_external_url(&deep_link);
+                return 1;
+            }
             if target.starts_with("http://") || target.starts_with("https://") {
                 let activate = !matches!(target_disposition, WindowOpenDisposition::NEW_BACKGROUND_TAB);
                 let mut task = UiCommandTask::new(
@@ -2253,6 +2477,16 @@ wrap_life_span_handler! {
                 return 0;
             };
             let target = url_cs.to_string();
+            if !self.is_chrome {
+                if is_external_protocol_url(&target) {
+                    win_host::open_external_url(&target);
+                    return 1;
+                }
+                if let Some(deep_link) = running_app_deep_link(&target) {
+                    win_host::open_external_url(&deep_link);
+                    return 1;
+                }
+            }
             let source = frame
                 .map(|f| CefString::from(&f.url()).to_string())
                 .unwrap_or_else(|| target.clone());
