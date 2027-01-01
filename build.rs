@@ -5,7 +5,7 @@ fn main() {
         res.set_icon("assets/swarm.ico");
         res.set("ProductName", "Swarm");
         res.set("FileDescription", "Swarm Browser");
-        res.set("OriginalFilename", "swarm.exe");
+        res.set("OriginalFilename", "swarm-browser.exe");
         res.set("InternalName", "swarm");
         res.set_manifest(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

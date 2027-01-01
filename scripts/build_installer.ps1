@@ -1,4 +1,4 @@
-# Builds swarm.exe (with embedded Windows icon) and compiles dist\Swarm-Setup-0.1.0.exe
+# Builds swarm-browser.exe (with embedded Windows icon) and compiles dist\Swarm-Setup-0.1.0.exe
 $ErrorActionPreference = "Stop"
 
 $Root = Resolve-Path (Join-Path $PSScriptRoot "..")
@@ -8,7 +8,7 @@ Write-Host "==> Building Swarm (release) with embedded icon..." -ForegroundColor
 cargo build --release
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed (exit code $LASTEXITCODE). Aborting installer build." }
 
-$ExePath = Join-Path $Root "target\release\swarm.exe"
+$ExePath = Join-Path $Root "target\release\swarm-browser.exe"
 if (-not (Test-Path $ExePath)) {
     Write-Error "Build failed: $ExePath not found."
 }

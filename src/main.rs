@@ -2396,6 +2396,88 @@ wrap_request_handler! {
             }
             0
         }
+
+        fn on_render_process_terminated(
+            &self,
+            browser: Option<&mut Browser>,
+            status: cef::TerminationStatus,
+            error_code: i32,
+            error_string: Option<&CefString>,
+        ) {
+            let Some(b) = browser else { return };
+            if self.is_chrome {
+                b.reload();
+                return;
+            }
+            let Some(frame) = b.main_frame() else { return };
+            let failed_url = CefString::from(&frame.url()).to_string();
+            if failed_url.is_empty() || failed_url.starts_with("data:text/html") {
+                return;
+            }
+            let status_dbg = format!("{status:?}");
+            let is_oom = status_dbg.contains("OOM");
+            let err_text = error_string
+                .map(|e| e.to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| status_dbg.clone());
+            let settings_url = self
+                .rt
+                .app_state
+                .lock()
+                .ok()
+                .map(|st| format!("{}#settings", swarm_home::home_http_url(st.port, &st.token)))
+                .unwrap_or_default();
+
+            let esc = |raw: &str| -> String {
+                raw.replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;")
+                    .replace('"', "&quot;")
+            };
+            let title = if is_oom {
+                "Tab ran out of memory"
+            } else {
+                "This tab crashed"
+            };
+            let hint = if is_oom {
+                "The page exceeded your JS Heap limit. Reload the tab, or raise JS Heap limit in Performance Settings."
+            } else {
+                "The renderer process stopped unexpectedly. Your other tabs are unaffected."
+            };
+            let url_json = serde_json::to_string(&failed_url).unwrap_or_else(|_| """".to_string());
+            let settings_btn = if !settings_url.is_empty() {
+                format!(
+                    r#"<a class="btn sec" href="{}">Performance Settings</a>"#,
+                    esc(&settings_url)
+                )
+            } else {
+                String::new()
+            };
+            let html = format!(
+                r#"<!doctype html><html><head><meta charset="utf-8"><title>{title} — Swarm</title><style>
+body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0a0814;color:#f3f4f6;font-family:system-ui,-apple-system,Segoe UI,sans-serif}}
+.box{{max-width:520px;width:90%;background:#141026;border:1px solid rgba(145,70,255,.35);border-radius:16px;padding:28px 30px;box-shadow:0 20px 60px rgba(0,0,0,.55)}}
+h1{{margin:0 0 8px;font-size:22px;color:#fff}}
+p{{margin:0 0 14px;color:#b8b4cc;line-height:1.5;font-size:14px}}
+.url{{background:#0d0a1a;border:1px solid rgba(255,255,255,.08);border-radius:8px;padding:8px 10px;font-size:12px;color:#9ca3af;word-break:break-all;margin-bottom:18px}}
+.row{{display:flex;gap:10px;flex-wrap:wrap}}
+.btn{{background:#9146ff;color:#fff;border:0;border-radius:9px;padding:10px 18px;font-weight:600;font-size:14px;cursor:pointer;text-decoration:none}}
+.btn:hover{{filter:brightness(1.12)}}
+.btn.sec{{background:#231c3d;color:#e5e7eb}}
+.meta{{margin-top:14px;font-size:11px;color:#6b7280}}
+</style></head><body><div class="box"><h1>{title}</h1><p>{hint}</p><div class="url">{url_esc}</div><div class="row"><button class="btn" onclick='location.replace({url_json})'>Reload Tab</button>{settings_btn}</div><div class="meta">Code: {error_code} ({err_esc})</div></div></body></html>"#,
+                title = title,
+                hint = hint,
+                url_esc = esc(&failed_url),
+                url_json = url_json,
+                settings_btn = settings_btn,
+                error_code = error_code,
+                err_esc = esc(&err_text),
+            );
+            let encoded: String = url::form_urlencoded::byte_serialize(html.as_bytes()).collect();
+            let data_url = format!("data:text/html;charset=utf-8,{encoded}");
+            frame.load_url(Some(&CefString::from(data_url.as_str())));
+        }
     }
 }
 
@@ -2807,44 +2889,6 @@ fn main() {
         env!("CARGO_PKG_VERSION")
     ));
 
-    let user_settings = load_settings();
-    let auto_check_updates = user_settings.auto_check_updates;
-    let update_repo = user_settings.update_repo.clone();
-
-    let ab = AdblockEngine::load_fast();
-    ab.set_enabled(user_settings.enable_adblock);
-    ab.set_whitelist(user_settings.adblock_whitelist.clone());
-    let adblock_arc = Arc::new(Mutex::new(ab));
-
-    let app_state = local_api::create_shared_state(user_settings.clone(), adblock_arc.clone());
-    let registry = Arc::new(Mutex::new(BrowserRegistry {
-        parent_hwnd: 0,
-        chrome_browser: None,
-        tabs: HashMap::new(),
-        dl_callbacks: HashMap::new(),
-    }));
-    let rt = SharedRuntime {
-        adblock: adblock_arc,
-        app_state: app_state.clone(),
-        registry,
-    };
-
-    let initial_url = Arc::new(Mutex::new(String::from("about:blank")));
-    let mut app = SwarmApp::new(user_settings.clone(), initial_url.clone(), rt.clone());
-
-    // Main browser process only: register CEF UI dispatcher + global keyboard shortcuts
-    {
-        let rt_for_cb = rt.clone();
-        let dispatcher: local_api::UiDispatcher = Arc::new(move |cmd: UiCommand| {
-            let mut task = UiCommandTask::new(cmd, rt_for_cb.clone());
-            let _ = post_task(ThreadId::UI, Some(&mut task));
-        });
-        win_host::register_shortcut_handler(dispatcher.clone());
-        if let Ok(mut st) = app_state.lock() {
-            st.ui_dispatch = Some(dispatcher);
-        }
-    }
-
     let cli_url = std::env::args().skip(1).find_map(|arg| {
         let raw = arg.trim();
         let a = raw
@@ -2901,6 +2945,46 @@ fn main() {
             }
         }
     }
+
+    let user_settings = load_settings();
+    let auto_check_updates = user_settings.auto_check_updates;
+    let update_repo = user_settings.update_repo.clone();
+
+    let ab = AdblockEngine::load_fast();
+    ab.set_enabled(user_settings.enable_adblock);
+    ab.set_whitelist(user_settings.adblock_whitelist.clone());
+    let adblock_arc = Arc::new(Mutex::new(ab));
+
+    let app_state = local_api::create_shared_state(user_settings.clone(), adblock_arc.clone());
+    let registry = Arc::new(Mutex::new(BrowserRegistry {
+        parent_hwnd: 0,
+        chrome_browser: None,
+        tabs: HashMap::new(),
+        dl_callbacks: HashMap::new(),
+    }));
+    let rt = SharedRuntime {
+        adblock: adblock_arc,
+        app_state: app_state.clone(),
+        registry,
+    };
+
+    let initial_url = Arc::new(Mutex::new(String::from("about:blank")));
+    let mut app = SwarmApp::new(user_settings.clone(), initial_url.clone(), rt.clone());
+
+    // Main browser process only: register CEF UI dispatcher + global keyboard shortcuts
+    {
+        let rt_for_cb = rt.clone();
+        let dispatcher: local_api::UiDispatcher = Arc::new(move |cmd: UiCommand| {
+            let mut task = UiCommandTask::new(cmd, rt_for_cb.clone());
+            let _ = post_task(ThreadId::UI, Some(&mut task));
+        });
+        win_host::register_shortcut_handler(dispatcher.clone());
+        if let Ok(mut st) = app_state.lock() {
+            st.ui_dispatch = Some(dispatcher);
+        }
+    }
+
+
 
     let api_port = local_api::start_local_api(app_state.clone());
     start_persistence_worker(app_state.clone());

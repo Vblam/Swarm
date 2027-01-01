@@ -1358,6 +1358,9 @@ fn handle_single_request(
                 if let Some(v) = json_body.get("enable_unpacked_extensions").and_then(|x| x.as_bool()) {
                     st.settings.enable_unpacked_extensions = v;
                 }
+                if let Some(v) = json_body.get("ultra_low_ram_mode").and_then(|x| x.as_bool()) {
+                    st.settings.ultra_low_ram_mode = v;
+                }
                 if let Some(v) = json_body.get("enable_seventv").and_then(|x| x.as_bool()) {
                     st.settings.enable_seventv = v;
                 }
@@ -1483,6 +1486,36 @@ fn handle_single_request(
                 return;
             }
             send_response(stream, "500 Internal Server Error", r#"{"error":"failed"}"#, keep_alive);
+        }
+
+        ("POST", "/api/bookmarks/import") => {
+            let source = json_body.get("source").and_then(|v| v.as_str()).unwrap_or("all");
+            if let Ok(mut st) = state.lock() {
+                match crate::bookmarks::import_browser_bookmarks(source, &mut st.bookmarks) {
+                    Ok((added, found)) => {
+                        let out = serde_json::json!({
+                            "ok": true,
+                            "added": added,
+                            "found": found,
+                            "bookmarks": st.bookmarks
+                        })
+                        .to_string();
+                        send_response(stream, "200 OK", &out, keep_alive);
+                        return;
+                    }
+                    Err(msg) => {
+                        let out = serde_json::json!({ "ok": false, "error": msg }).to_string();
+                        send_response(stream, "200 OK", &out, keep_alive);
+                        return;
+                    }
+                }
+            }
+            send_response(stream, "500 Internal Server Error", r#"{"error":"failed"}"#, keep_alive);
+        }
+
+        ("POST", "/api/system/default_browser") => {
+            win_host::open_external_url("ms-settings:defaultapps");
+            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
         }
 
         ("POST", "/api/tiles/add") => {

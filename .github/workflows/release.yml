@@ -228,15 +228,26 @@ jobs:
           & $iscc "/DMyAppVersion=$ver" "installer\swarm.iss"
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
           if (-not (Test-Path "dist\Swarm-Setup-$ver.exe")) { throw "FATAL: dist\Swarm-Setup-$ver.exe missing!" }
-          Copy-Item "target\release\swarm.exe" -Destination "dist\swarm-bin-$ver.exe" -Force
+          Copy-Item "target\release\swarm-browser.exe" -Destination "dist\swarm-bin-$ver.exe" -Force
+          $setupHash = (Get-FileHash "dist\Swarm-Setup-$ver.exe" -Algorithm SHA256).Hash.ToLower()
+          $binHash = (Get-FileHash "dist\swarm-bin-$ver.exe" -Algorithm SHA256).Hash.ToLower()
+          "$setupHash  Swarm-Setup-$ver.exe" | Out-File -FilePath "dist\Swarm-Setup-$ver.exe.sha256" -Encoding ascii
+          @(
+            "$setupHash  Swarm-Setup-$ver.exe"
+            "$binHash  swarm-bin-$ver.exe"
+          ) | Out-File -FilePath "dist\SHA256SUMS.txt" -Encoding ascii
+          Write-Host "SHA-256 (Setup): $setupHash"
+          Write-Host "SHA-256 (Bin):   $binHash"
 
       - name: Publish GitHub Release
         if: steps.check.outputs.exists == 'false'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: Swarm ${{ steps.meta.outputs.version }} (CEF)
+          name: Swarm v${{ steps.meta.outputs.version }}
           files: |
             dist/Swarm-Setup-${{ steps.meta.outputs.version }}.exe
+            dist/Swarm-Setup-${{ steps.meta.outputs.version }}.exe.sha256
             dist/swarm-bin-${{ steps.meta.outputs.version }}.exe
+            dist/SHA256SUMS.txt
           generate_release_notes: true

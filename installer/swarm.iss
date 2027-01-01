@@ -3,10 +3,10 @@
 
 #define MyAppName "Swarm"
 #ifndef MyAppVersion
-#define MyAppVersion "0.9.45"
+#define MyAppVersion "1.0.0"
 #endif
 #define MyAppPublisher "Swarm Browser"
-#define MyAppExeName "swarm.exe"
+#define MyAppExeName "swarm-browser.exe"
 
 [Setup]
 AppId={{7A4E9C21-5B3F-4D8E-9A12-8C6F2E1D4B90}
@@ -38,6 +38,9 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+
+[InstallDelete]
+Type: files; Name: "{app}\swarm.exe"
 
 [Files]
 Source: "..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
@@ -90,5 +93,6 @@ var
   ResultCode: Integer;
 begin
   Result := '';
+  Exec('taskkill.exe', '/F /IM swarm-browser.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec('taskkill.exe', '/F /IM swarm.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;

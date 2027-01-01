@@ -73,6 +73,8 @@ pub struct BrowserSettings {
     #[serde(default)]
     pub ram_v44_migrated: bool,
     #[serde(default)]
+    pub ultra_low_ram_mode: bool,
+    #[serde(default)]
     pub ui_sounds_enabled: bool,
     #[serde(default = "default_ui_sounds_volume")]
     pub ui_sounds_volume: u8,
@@ -152,6 +154,7 @@ impl Default for BrowserSettings {
             smooth_v35_migrated: true,
             smooth_v40_migrated: true,
             ram_v44_migrated: true,
+            ultra_low_ram_mode: false,
             ui_sounds_enabled: false,
             ui_sounds_volume: 35,
             ui_sounds_pack: "soft".to_string(),

@@ -47,11 +47,12 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     cmd.append_switch(Some(&CefString::from("enable-quic")));
     cmd.append_switch(Some(&CefString::from("no-pings")));
 
-    // Enforce renderer process cap
+    // Enforce renderer process cap & consolidate same-site tabs into shared renderers
     cmd.append_switch_with_value(
         Some(&CefString::from("renderer-process-limit")),
         Some(&CefString::from(proc_limit.to_string().as_str())),
     );
+    cmd.append_switch(Some(&CefString::from("process-per-site")));
 
     // Balanced V8 memory profile (8 MB young-gen semi-space keeps Twitch/YouTube smooth while halving nursery RAM)
     cmd.append_switch_with_value(
@@ -87,11 +88,17 @@ pub fn apply_optimized_flags(cmd: &mut CommandLine, settings: &BrowserSettings) 
     // Prevent X/Twitter & Cloudflare from flagging CEF as an automated bot
     cmd.append_switch_with_value(Some(&CefString::from("disable-blink-features")), Some(&CefString::from("AutomationControlled")));
     // Disable SpareRendererForSitePerProcess (saves ~90 MB idle process) & BackForwardCache
+    let mut disable_features = String::from(
+        "SpareRendererForSitePerProcess,BackForwardCache,AudioServiceOutOfProcess,Prerender2,PreloadingHeuristics,OptimizationGuideOnDeviceModel,OptimizationTargetPrediction,SegmentationPlatform,HistoryEmbeddings,Translate,OptimizationGuideModelDownloading,OptimizationHints,MediaRouter,AutofillServerCommunication,InterestFeedContentSuggestions,PrivacySandboxSettings4,Spellcheck,LiveCaption,GlobalMediaControls,LensOverlay,TabSearch,ReadingList,ChromeWhatsNewUI,FedCm,InterestFeedV2,AutofillPayments,CommerceHint",
+    );
+    if settings.ultra_low_ram_mode {
+        // Explicit opt-in: disables Chromium Site Isolation to save ~10-13%+ RAM on iframe-heavy sessions
+        cmd.append_switch(Some(&CefString::from("disable-site-isolation-trials")));
+        disable_features.push_str(",IsolateOrigins,site-per-process");
+    }
     cmd.append_switch_with_value(
         Some(&CefString::from("disable-features")),
-        Some(&CefString::from(
-            "SpareRendererForSitePerProcess,BackForwardCache,AudioServiceOutOfProcess,Prerender2,PreloadingHeuristics,OptimizationGuideOnDeviceModel,OptimizationTargetPrediction,SegmentationPlatform,HistoryEmbeddings,Translate,OptimizationGuideModelDownloading,OptimizationHints,MediaRouter,AutofillServerCommunication,InterestFeedContentSuggestions,PrivacySandboxSettings4,Spellcheck,LiveCaption,GlobalMediaControls,LensOverlay,TabSearch,ReadingList,ChromeWhatsNewUI,FedCm,InterestFeedV2,AutofillPayments,CommerceHint",
-        )),
+        Some(&CefString::from(disable_features.as_str())),
     );
 
     if settings.disable_background_throttling {

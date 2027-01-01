@@ -39,12 +39,6 @@ mod win_stats {
     const PROCESS_VM_READ: u32 = 0x0010;
     const INVALID_HANDLE_VALUE: isize = -1;
 
-    // UTF-16 lowercase "swarm.exe"
-    const SWARM_EXE_W: [u16; 9] = [
-        b's' as u16, b'w' as u16, b'a' as u16, b'r' as u16, b'm' as u16,
-        b'.' as u16, b'e' as u16, b'x' as u16, b'e' as u16,
-    ];
-
     #[repr(C)]
     struct ProcessEntry32W {
         dw_size: u32,
@@ -92,21 +86,7 @@ mod win_stats {
 
     #[inline]
     fn is_swarm_exe(buf: &[u16; 260]) -> bool {
-        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        if len != SWARM_EXE_W.len() {
-            return false;
-        }
-        buf[..len]
-            .iter()
-            .zip(SWARM_EXE_W.iter())
-            .all(|(&a, &b)| {
-                let lower = if (b'A' as u16..=b'Z' as u16).contains(&a) {
-                    a + 32
-                } else {
-                    a
-                };
-                lower == b
-            })
+        exe_matches_ascii_ci(buf, "swarm-browser.exe") || exe_matches_ascii_ci(buf, "swarm.exe")
     }
 
     fn for_each_swarm_pid(mut f: impl FnMut(u32)) {

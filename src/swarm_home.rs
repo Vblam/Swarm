@@ -380,7 +380,15 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
 
     <section class="panel" id="tab-bookmarks">
       <div class="card">
-        <h3>Bookmarks</h3>
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+          <h3 style="margin:0">Bookmarks</h3>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn secondary" data-bm-import="chrome">Import Chrome</button>
+            <button class="btn secondary" data-bm-import="brave">Import Brave</button>
+            <button class="btn secondary" data-bm-import="edge">Import Edge</button>
+            <button class="btn" data-bm-import="all">Import All</button>
+          </div>
+        </div>
         <div class="inline">
           <input class="field" id="bmTitle" placeholder="Title">
           <input class="field" id="bmUrl" placeholder="https://..." style="flex:1">
@@ -463,6 +471,14 @@ pub fn render_home_html(settings: &BrowserSettings, port: u16, token: &str) -> S
         </div>
         <div class="row"><div><strong>Hardware video decode</strong></div><input type="checkbox" id="sHwVid"></div>
         <div class="row"><div><strong>Unpacked extensions</strong></div><input type="checkbox" id="sExt"></div>
+        <div class="row">
+          <div><strong>Ultra-Low RAM Mode (Opt-In)</strong><small>Disables Site Isolation — saves 10–13%+ RAM on multi-tab/iframe sessions, but reduces cross-origin security. Restart required.</small></div>
+          <input type="checkbox" id="sUltraRam">
+        </div>
+        <div class="row">
+          <div><strong>Default Windows Browser</strong><small>Opens Windows Default Apps so you can set Swarm as your default browser</small></div>
+          <button class="btn secondary" id="setDefaultBrowserBtn" type="button">Set as Default</button>
+        </div>
       </div>
       <div class="card" id="themeStudioCard">
         <h3>Custom Theme Studio</h3>
@@ -863,6 +879,7 @@ async function loadState() {{
     document.getElementById('sHeap').value = s.js_heap_limit_mb;
     document.getElementById('sHwVid').checked = !!s.hardware_video_decode;
     document.getElementById('sExt').checked = !!s.enable_unpacked_extensions;
+    document.getElementById('sUltraRam').checked = !!s.ultra_low_ram_mode;
     document.getElementById('s7tv').checked = !!s.enable_seventv;
     document.getElementById('sSb').checked = !!s.enable_sponsorblock;
     document.getElementById('sYtQ').checked = !!s.youtube_auto_max_quality;
@@ -938,6 +955,27 @@ document.getElementById('bmAddBtn').onclick = async () => {{
   document.getElementById('bmUrl').value = '';
   renderBookmarks(next); toast('Bookmark saved');
 }};
+
+document.querySelectorAll('[data-bm-import]').forEach(btn => {{
+  btn.onclick = async () => {{
+    const src = btn.getAttribute('data-bm-import') || 'all';
+    const res = await api('POST', '/api/bookmarks/import', {{ source: src }});
+    if (res && res.ok) {{
+      renderBookmarks(res.bookmarks || []);
+      toast(res.added > 0 ? `Imported ${{res.added}} new bookmarks` : `No new bookmarks (${{res.found}} already saved)`);
+    }} else {{
+      toast((res && res.error) || 'Could not import bookmarks');
+    }}
+  }};
+}});
+
+const defBtn = document.getElementById('setDefaultBrowserBtn');
+if (defBtn) {{
+  defBtn.onclick = async () => {{
+    await api('POST', '/api/system/default_browser', {{}});
+    toast('Opened Windows Default Apps');
+  }};
+}}
 
 document.getElementById('clearHistBtn').onclick = async () => {{
   await api('POST', '/api/history/clear', {{}});
@@ -1206,6 +1244,7 @@ document.getElementById('saveSettingsBtn').onclick = async () => {{
     js_heap_limit_mb: Number(document.getElementById('sHeap').value),
     hardware_video_decode: document.getElementById('sHwVid').checked,
     enable_unpacked_extensions: document.getElementById('sExt').checked,
+    ultra_low_ram_mode: document.getElementById('sUltraRam').checked,
     enable_seventv: document.getElementById('s7tv').checked,
     enable_sponsorblock: document.getElementById('sSb').checked,
     youtube_auto_max_quality: document.getElementById('sYtQ').checked,
