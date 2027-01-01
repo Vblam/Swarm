@@ -1513,10 +1513,6 @@ fn handle_single_request(
             send_response(stream, "500 Internal Server Error", r#"{"error":"failed"}"#, keep_alive);
         }
 
-        ("POST", "/api/system/default_browser") => {
-            win_host::open_external_url("ms-settings:defaultapps");
-            send_response(stream, "200 OK", r#"{"ok":true}"#, keep_alive);
-        }
 
         ("POST", "/api/tiles/add") => {
             let title = json_body.get("title").and_then(|v| v.as_str()).unwrap_or("");

@@ -2444,7 +2444,7 @@ wrap_request_handler! {
             } else {
                 "The renderer process stopped unexpectedly. Your other tabs are unaffected."
             };
-            let url_json = serde_json::to_string(&failed_url).unwrap_or_else(|_| """".to_string());
+            let url_json = serde_json::to_string(&failed_url).unwrap_or_else(|_| "\"\"".to_string());
             let settings_btn = if !settings_url.is_empty() {
                 format!(
                     r#"<a class="btn sec" href="{}">Performance Settings</a>"#,
